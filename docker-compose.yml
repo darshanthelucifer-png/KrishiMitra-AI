@@ -1,0 +1,142 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: agri_saarthi_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-agri_saarthi}
+    ports:
+      - "5432:5432"
+    volumes:
+      - agri_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-agri_saarthi}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - agri_network
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: agri_saarthi_chromadb
+    restart: unless-stopped
+    environment:
+      - IS_PERSISTENT=TRUE
+      - ALLOW_RESET=FALSE
+      - ANONYMIZED_TELEMETRY=FALSE
+    ports:
+      - "8001:8000"
+    volumes:
+      - agri_chroma_data:/chroma/chroma
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/heartbeat')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - agri_network
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: agri_saarthi_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-agri_saarthi}
+      DB_PROVIDER: postgresql
+      VECTOR_PROVIDER: chromadb
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: "8000"
+      JWT_SECRET: ${JWT_SECRET:-agrisaarthi-super-secure-jwt-secret-key-2026}
+      HF_TOKEN: ${HF_TOKEN:-}
+      HF_MODEL: ${HF_MODEL:-meta-llama/Llama-3.1-8B-Instruct}
+      CORS_ORIGINS: "http://localhost,http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173,capacitor://localhost"
+      # Phase model overrides — swap any model here without code changes
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
+      RERANKER_MODEL: ${RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
+      STT_MODEL: ${STT_MODEL:-ai4bharat/indic-conformer-600m-multilingual}
+      TTS_MODEL: ${TTS_MODEL:-ai4bharat/indic-parler-tts}
+      RAG_TEMPERATURE: ${RAG_TEMPERATURE:-0.2}
+      RERANK_CONFIDENCE_THRESHOLD: ${RERANK_CONFIDENCE_THRESHOLD:-0.40}
+      DEBUG_RAG: ${DEBUG_RAG:-false}
+    volumes:
+      - ./data/books:/app/data/books:ro
+      - agri_audio_cache:/app/data/audio_cache
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 30s
+    networks:
+      - agri_network
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: agri_saarthi_frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:80/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - agri_network
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+volumes:
+  agri_db_data:
+    name: agri_saarthi_db_data
+  agri_chroma_data:
+    name: agri_saarthi_chroma_data
+  agri_audio_cache:
+    name: agri_saarthi_audio_cache
+
+networks:
+  agri_network:
+    name: agri_saarthi_network
+    driver: bridge

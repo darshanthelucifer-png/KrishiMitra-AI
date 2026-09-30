@@ -1,0 +1,1 @@
+"""AgriSaarthi backend application package."""

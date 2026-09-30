@@ -1,0 +1,84 @@
+# ==============================================================================
+# AgriSaarthi AI - Git Ignore Configuration
+# ==============================================================================
+
+# Environment variable files (Strictly never commit secrets!)
+.env
+.env.*
+!.env.example
+!.env.docker.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Python artifacts & virtual environments
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Local databases & Vector Stores
+*.db
+*.sqlite
+*.sqlite3
+backend/agri_saarthi.db
+chroma_db/
+backend/chroma_db/
+backend/data/audio_cache/
+
+# Node & Frontend build outputs
+node_modules/
+frontend/node_modules/
+frontend/dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Android build outputs & local secrets
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+frontend/android/local.properties
+frontend/android/*.keystore
+frontend/android/*.jks
+*.keystore
+*.jks
+android/app/*.keystore
+android/local.properties
+
+# OS & IDE temporary files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

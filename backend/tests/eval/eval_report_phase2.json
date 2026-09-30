@@ -1,0 +1,21 @@
+{
+  "phase": 2,
+  "name": "Kannada Voice In, Emotional Voice Out",
+  "models": {
+    "stt_primary": "ai4bharat/indic-conformer-600m-multilingual",
+    "stt_fallback": "openai/whisper-large-v3",
+    "tts_primary": "ai4bharat/indic-parler-tts",
+    "tts_fallback": "facebook/mms-tts-kan"
+  },
+  "metrics": {
+    "emotion_preset_accuracy_pct": 100.0,
+    "asr_normalization_accuracy_pct": 100.0,
+    "spoken_summary_condensed_valid": true,
+    "original_words": 68,
+    "condensed_words": 55,
+    "cold_latency_ms": 1156.78,
+    "warm_cached_latency_ms": 0.44,
+    "cache_speedup_factor": 2628.4,
+    "riff_wave_compliant": true
+  }
+}
