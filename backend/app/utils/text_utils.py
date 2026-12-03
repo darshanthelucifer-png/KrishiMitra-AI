@@ -9,15 +9,38 @@ Key Capabilities:
 
 import re
 from collections.abc import Generator
-from typing import Any, Dict, List
-
+from typing import Any
 
 CROP_KEYWORDS = {
     "ragi": ["ರಾಗಿ", "ragi", "finger millet", "ಫಿಂಗರ್ ಮಿಲೆಟ್", "gpu-28", "ml-365", "mr-1"],
-    "paddy": ["ಭತ್ತ", "ಭತ್ತದ", "paddy", "rice", "ಜ್ಯೋತಿ", "ತನು", "ಐಆರ್-64", "ಗಂಗಾವತಿ ಸೋನಾ", "ಬಿಪಿಟಿ-5204", "sri"],
+    "paddy": [
+        "ಭತ್ತ",
+        "ಭತ್ತದ",
+        "paddy",
+        "rice",
+        "ಜ್ಯೋತಿ",
+        "ತನು",
+        "ಐಆರ್-64",
+        "ಗಂಗಾವತಿ ಸೋನಾ",
+        "ಬಿಪಿಟಿ-5204",
+        "sri",
+    ],
     "arecanut": ["ಅಡಿಕೆ", "ಅಡಿಕೆಯ", "arecanut", "ಬೆಟ್ಟೆ", "ಚಾಲಿ", "ಮಹಾಳಿ", "ಕೊಳೆ ರೋಗ", "koleroga"],
     "coconut": ["ತೆಂಗು", "ತೆಂಗಿನ", "coconut", "ರೈನೋಸಿರಸ್", "ಸುಳಿ ಕೊಳೆ", "rhino beetle"],
-    "soil_fertilizer": ["ಮಣ್ಣು", "ಮಣ್ಣಿನ", "ಗೊಬ್ಬರ", "ಸಾರಜನಕ", "ರಂಜಕ", "ಪೊಟ್ಯಾಷ್", "npk", "ಜಿಂಕ್", "ಸತು", "ಎರೆಹುಳು", "ಜೀವಾಮೃತ", "vermicompost"],
+    "soil_fertilizer": [
+        "ಮಣ್ಣು",
+        "ಮಣ್ಣಿನ",
+        "ಗೊಬ್ಬರ",
+        "ಸಾರಜನಕ",
+        "ರಂಜಕ",
+        "ಪೊಟ್ಯಾಷ್",
+        "npk",
+        "ಜಿಂಕ್",
+        "ಸತು",
+        "ಎರೆಹುಳು",
+        "ಜೀವಾಮೃತ",
+        "vermicompost",
+    ],
     "tomato": ["ಟೊಮೇಟೊ", "tomato", "ಹಣ್ಣು ಕೊಳೆ", "ಎಲೆ ಮುದುರು"],
     "cotton": ["ಹತ್ತಿ", "cotton", "ದುಂಡಾಣು ಕಪ್ಪು ಚುಕ್ಕೆ"],
 }
@@ -40,7 +63,7 @@ def clean_text(raw_text: str) -> str:
     return text.strip()
 
 
-def split_into_sentences(text: str) -> List[str]:
+def split_into_sentences(text: str) -> list[str]:
     """
     Splits text on sentence boundaries respecting:
     - Kannada danda (।) and double danda (॥)
@@ -86,7 +109,7 @@ def chunk_text(
     if not sentences:
         return
 
-    current_chunk: List[str] = []
+    current_chunk: list[str] = []
     current_tokens = 0
     overlap_token_target = int(target_tokens * overlap_pct)
 
@@ -107,7 +130,7 @@ def chunk_text(
             yield " ".join(current_chunk).strip()
 
             # Carry over ~15% overlap sentences for context continuity
-            overlap_chunk: List[str] = []
+            overlap_chunk: list[str] = []
             overlap_tokens = 0
             for prev_sent in reversed(current_chunk):
                 prev_tok = count_tokens(prev_sent)
@@ -127,7 +150,7 @@ def chunk_text(
         yield " ".join(current_chunk).strip()
 
 
-def extract_metadata_tags(text: str, book_name: str = "") -> Dict[str, Any]:
+def extract_metadata_tags(text: str, book_name: str = "") -> dict[str, Any]:
     """
     Extracts semantic metadata tags from chunk content:
     - Crops detected (ragi, paddy, arecanut, coconut, etc.)
@@ -141,7 +164,9 @@ def extract_metadata_tags(text: str, book_name: str = "") -> Dict[str, Any]:
 
     # Detect chapter/topic
     topic = "general_agronomy"
-    if any(w in lower_text for w in ["ರೋಗ", "disease", "ಶಿಲೀಂಧ್ರ", "ಬೆಂಕಿ ರೋಗ", "blast", "ಕೊಳೆ ರೋಗ", "koleroga"]):
+    if any(
+        w in lower_text for w in ["ರೋಗ", "disease", "ಶಿಲೀಂಧ್ರ", "ಬೆಂಕಿ ರೋಗ", "blast", "ಕೊಳೆ ರೋಗ", "koleroga"]
+    ):
         topic = "crop_disease"
     elif any(w in lower_text for w in ["ಕೀಟ", "ಹುಳು", "pest", "beetle", "ಜಿಗಿ ಹುಳು", "bph"]):
         topic = "pest_management"

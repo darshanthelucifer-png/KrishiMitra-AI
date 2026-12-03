@@ -1,4 +1,6 @@
 from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -28,4 +30,9 @@ class UserResponse(BaseModel):
 
     id: int
     phone: str
+    language: str = "kn"
     created_at: datetime
+
+
+class LanguageUpdate(BaseModel):
+    language: Literal["kn", "hi", "te", "en"]

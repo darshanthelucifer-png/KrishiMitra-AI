@@ -14,10 +14,9 @@ Usage:
 import argparse
 import asyncio
 import json
-import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 # Ensure backend root is in sys.path
 CURRENT_DIR = Path(__file__).resolve().parent
@@ -31,18 +30,19 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-from app.ai.retriever import ChromaRetriever
+from app.ai import embeddings
 from app.ai.hybrid_retriever import HybridRetriever
+from app.ai.retriever import ChromaRetriever
 from app.core.logging import get_logger
 
 logger = get_logger("rag_evaluator")
 
 
 async def evaluate_query_async(
-    item: Dict[str, Any],
+    item: dict[str, Any],
     top_k: int = 5,
     pipeline: str = "hybrid",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Evaluates retrieval for a single golden Kannada Q&A item.
     """
@@ -65,8 +65,9 @@ async def evaluate_query_async(
             logger.error(f"Hybrid retrieval failed for '{question[:30]}...': {exc}")
     else:
         try:
-            chunks = ChromaRetriever.search(query=question, n_results=top_k)
-            top_conf = 1.0 - (chunks[0].get("distance", 0.5) if chunks else 0.5)
+            vectors = await embeddings.embed([question])
+            chunks = ChromaRetriever.search_by_vector(vectors[0], top_k=top_k) if vectors else []
+            top_conf = chunks[0]["score"] if chunks else 0.0
         except Exception as exc:
             logger.error(f"Baseline search failed for '{question[:30]}...': {exc}")
 
@@ -116,18 +117,15 @@ async def evaluate_query_async(
 
 
 def run_evaluation(
-    dataset_path: Path,
-    top_k: int = 5,
-    pipeline: str = "hybrid",
-    output_path: Path | None = None
-) -> Dict[str, Any]:
+    dataset_path: Path, top_k: int = 5, pipeline: str = "hybrid", output_path: Path | None = None
+) -> dict[str, Any]:
     """
     Runs the full evaluation benchmark and prints a formatted report.
     """
     if not dataset_path.exists():
         raise FileNotFoundError(f"Golden dataset not found at: {dataset_path}")
 
-    with open(dataset_path, "r", encoding="utf-8") as f:
+    with open(dataset_path, encoding="utf-8") as f:
         dataset = json.load(f)
 
     total_queries = len(dataset)
@@ -141,7 +139,7 @@ def run_evaluation(
         HybridRetriever.sync_bm25()
 
     results = []
-    category_stats: Dict[str, Dict[str, Any]] = {}
+    category_stats: dict[str, dict[str, Any]] = {}
 
     for idx, item in enumerate(dataset, start=1):
         eval_res = asyncio.run(evaluate_query_async(item, top_k=top_k, pipeline=pipeline))
@@ -149,7 +147,13 @@ def run_evaluation(
 
         cat = eval_res["category"]
         if cat not in category_stats:
-            category_stats[cat] = {"total": 0, "strict_hits": 0, "broad_hits": 0, "rr_sum": 0.0, "cov_sum": 0.0}
+            category_stats[cat] = {
+                "total": 0,
+                "strict_hits": 0,
+                "broad_hits": 0,
+                "rr_sum": 0.0,
+                "cov_sum": 0.0,
+            }
         category_stats[cat]["total"] += 1
         if eval_res["strict_hit_at_k"]:
             category_stats[cat]["strict_hits"] += 1
@@ -180,7 +184,9 @@ def run_evaluation(
         cat_strict_pct = (stats["strict_hits"] / stats["total"]) * 100.0
         cat_mrr = stats["rr_sum"] / stats["total"]
         cat_cov = (stats["cov_sum"] / stats["total"]) * 100.0
-        print(f"{cat:<22} | {stats['total']:<6} | {cat_strict_pct:6.1f}% ({stats['strict_hits']}/{stats['total']}) | {cat_mrr:6.3f}   | {cat_cov:6.1f}%")
+        print(
+            f"{cat:<22} | {stats['total']:<6} | {cat_strict_pct:6.1f}% ({stats['strict_hits']}/{stats['total']}) | {cat_mrr:6.3f}   | {cat_cov:6.1f}%"
+        )
 
     # Misses analysis
     misses = [r for r in results if not r["strict_hit_at_k"]]
@@ -229,15 +235,21 @@ if __name__ == "__main__":
         "--dataset",
         type=str,
         default=str(CURRENT_DIR / "golden_kannada_qa.json"),
-        help="Path to golden Kannada QA JSON file"
+        help="Path to golden Kannada QA JSON file",
     )
-    parser.add_argument("--pipeline", type=str, default="hybrid", choices=["hybrid", "baseline"], help="Retrieval pipeline to evaluate")
+    parser.add_argument(
+        "--pipeline",
+        type=str,
+        default="hybrid",
+        choices=["hybrid", "baseline"],
+        help="Retrieval pipeline to evaluate",
+    )
     parser.add_argument("--top_k", type=int, default=5, help="Number of retrieved chunks to consider")
     parser.add_argument(
         "--output",
         type=str,
         default=str(CURRENT_DIR / "eval_report_phase1.json"),
-        help="Path to save output JSON evaluation report"
+        help="Path to save output JSON evaluation report",
     )
     args = parser.parse_args()
 
@@ -245,5 +257,5 @@ if __name__ == "__main__":
         dataset_path=Path(args.dataset),
         top_k=args.top_k,
         pipeline=args.pipeline,
-        output_path=Path(args.output)
+        output_path=Path(args.output),
     )

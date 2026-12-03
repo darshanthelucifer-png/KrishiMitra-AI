@@ -1,6 +1,6 @@
-from typing import List, Literal, Optional
-from pydantic import BaseModel, Field
+from typing import Literal
 
+from pydantic import BaseModel, Field
 
 SupportedLanguage = Literal["kn", "hi", "te", "en", "auto"]
 TargetLanguage = Literal["kn", "hi", "te", "en"]
@@ -25,7 +25,7 @@ class TranslationRequest(BaseModel):
         description="Target language code ('kn', 'hi', 'te', 'en').",
         examples=["kn"],
     )
-    domain: Optional[str] = Field(
+    domain: str | None = Field(
         default="agriculture",
         description="Domain context for terminology disambiguation (default: agriculture).",
     )
@@ -38,14 +38,16 @@ class TranslationResponse(BaseModel):
     translated_text: str = Field(..., description="Translated output text.")
     source_language: str = Field(..., description="Resolved source language code.")
     target_language: str = Field(..., description="Target language code.")
-    model: str = Field(..., description="Model or engine used (e.g. NLLB-200, IndicTrans2, AgriSaarthi-Indic-Engine).")
+    model: str = Field(
+        ..., description="Model or engine used (e.g. NLLB-200, IndicTrans2, AgriSaarthi-Indic-Engine)."
+    )
     cached: bool = Field(default=False, description="Whether the result was served from cache.")
 
 
 class BatchTranslationRequest(BaseModel):
     """Payload for batch translating multiple strings."""
 
-    texts: List[str] = Field(
+    texts: list[str] = Field(
         ...,
         min_length=1,
         max_length=50,
@@ -64,7 +66,7 @@ class BatchTranslationRequest(BaseModel):
 class BatchTranslationResponse(BaseModel):
     """Response containing multiple translated items."""
 
-    translations: List[TranslationResponse]
+    translations: list[TranslationResponse]
     total_count: int
 
 
@@ -80,4 +82,4 @@ class LanguageOption(BaseModel):
 class SupportedLanguagesResponse(BaseModel):
     """List of all available languages supported by the translation engine."""
 
-    languages: List[LanguageOption]
+    languages: list[LanguageOption]

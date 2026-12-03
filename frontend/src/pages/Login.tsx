@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { LogIn, AlertCircle } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { translations } from '../utils/translations';
+import { friendlyError } from '../utils/errors';
 
 interface LoginProps {
   setCurrentTab: (tab: string) => void;
@@ -34,7 +35,7 @@ export const Login: React.FC<LoginProps> = ({ setCurrentTab }) => {
       await login(phone, password);
       setCurrentTab('home');
     } catch (err: any) {
-      setError(err.message || 'Failed to login. Please check your credentials.');
+      setError(friendlyError(err, language, true));
     } finally {
       setLoading(false);
     }

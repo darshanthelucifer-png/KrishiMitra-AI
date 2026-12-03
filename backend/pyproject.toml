@@ -1,0 +1,20 @@
+[tool.black]
+line-length = 110
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008", "UP035"]  # long Indic literals; FastAPI Depends(); typing aliases
+
+[tool.ruff.lint.per-file-ignores]
+# scripts/tests set sys.path / env vars before importing the app
+"scripts/*" = ["E402"]
+"tests/*" = ["E402", "F841", "B007"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

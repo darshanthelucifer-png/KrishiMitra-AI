@@ -1,17 +1,12 @@
-"""
-Hybrid Retriever for AgriSaarthi AI (Phase 1: Accurate RAG).
-Combines:
-1. Dual-Query Expansion (Original Indic + Translated English)
-2. Dense Multilingual Retrieval (ChromaDB with BAAI/bge-m3)
-3. Sparse Lexical Retrieval (BM25Okapi)
-4. Reciprocal Rank Fusion (RRF) deduplication & candidate pooling (top 20)
-5. Cross-Encoder Reranking (BAAI/bge-reranker-v2-m3) -> top 4-5
-6. Confidence Gating against settings.rerank_confidence_threshold
+"""Hybrid retrieval: bge-m3 dense + BM25 sparse, fused with Reciprocal Rank Fusion, then reranked by
+bge-reranker-v2-m3. The query is also searched in English/Kannada translation (books are Kannada).
+The confidence gate in RAGService decides whether anything is good enough to answer from.
 """
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
+
+from app.ai import embeddings, reranker
 from app.ai.bm25 import BM25Retriever
-from app.ai.reranker import RerankerService
 from app.ai.retriever import ChromaRetriever
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -23,7 +18,7 @@ logger = get_logger(__name__)
 class HybridRetriever:
     """Coordinates dual-query hybrid search, fusion, and reranking."""
 
-    _bm25: Optional[BM25Retriever] = None
+    _bm25: BM25Retriever | None = None
 
     @classmethod
     def get_bm25(cls) -> BM25Retriever:
@@ -54,14 +49,16 @@ class HybridRetriever:
             indexed_records = []
             for i in range(len(docs)):
                 meta = metas[i] if i < len(metas) else {}
-                indexed_records.append({
-                    "id": ids[i] if i < len(ids) else f"chunk_{i}",
-                    "text": docs[i],
-                    "book": meta.get("book", "Kannada Agriculture Handbook"),
-                    "page": meta.get("page", 1),
-                    "crop_tags": meta.get("crop_tags", "general"),
-                    "topic": meta.get("topic", "general_agronomy"),
-                })
+                indexed_records.append(
+                    {
+                        "id": ids[i] if i < len(ids) else f"chunk_{i}",
+                        "text": docs[i],
+                        "book": meta.get("book", "Kannada Agriculture Handbook"),
+                        "page": meta.get("page", 1),
+                        "crop_tags": meta.get("crop_tags", "general"),
+                        "topic": meta.get("topic", "general_agronomy"),
+                    }
+                )
 
             bm25.index_documents(indexed_records)
             cls._bm25 = bm25
@@ -73,7 +70,7 @@ class HybridRetriever:
             return 0
 
     @classmethod
-    async def expand_queries(cls, query: str, language: str) -> List[str]:
+    async def expand_queries(cls, query: str, language: str) -> list[str]:
         """
         Query Pipeline Step:
         Detects language -> translates query to English while retaining original query.
@@ -113,25 +110,25 @@ class HybridRetriever:
         return list(dict.fromkeys(queries))
 
     @staticmethod
-    def _get_doc_id(doc: Dict[str, Any]) -> str:
+    def _get_doc_id(doc: dict[str, Any]) -> str:
         """Unified document ID extraction — consistent across dense & BM25 channels."""
         return doc.get("chunk_id") or doc.get("id") or doc.get("text", "")[:80]
 
     @classmethod
     def _reciprocal_rank_fusion(
         cls,
-        dense_results: List[Dict[str, Any]],
-        bm25_results: List[Dict[str, Any]],
+        dense_results: list[dict[str, Any]],
+        bm25_results: list[dict[str, Any]],
         rrf_k: int = 60,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Merges dense and sparse result lists using Reciprocal Rank Fusion (RRF).
         Score(d) = sum(1 / (k + rank)) across ranking channels.
         Uses unified _get_doc_id to prevent the same document appearing twice
         under different keys (chunk_id vs id).
         """
-        fused_scores: Dict[str, float] = {}
-        doc_store: Dict[str, Dict[str, Any]] = {}
+        fused_scores: dict[str, float] = {}
+        doc_store: dict[str, dict[str, Any]] = {}
 
         # 1. Process dense rankings
         for rank, doc in enumerate(dense_results, start=1):
@@ -157,85 +154,44 @@ class HybridRetriever:
 
         return fused_candidates
 
+    @staticmethod
+    def _dedupe(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen, out = set(), []
+        for d in docs:
+            key = (d.get("book"), d.get("page"), d.get("text", "")[:60])
+            if key not in seen:
+                seen.add(key)
+                out.append(d)
+        return out
+
     @classmethod
     async def retrieve(
         cls,
         query: str,
         language: str = "kn",
         top_k: int = 5,
-    ) -> Tuple[List[Dict[str, Any]], float, bool]:
-        """
-        Executes full Phase 1 Hybrid Retrieval:
-        1. Expand queries (Kannada + English)
-        2. Query Dense ChromaDB (top 20)
-        3. Query Sparse BM25 (top 20)
-        4. Fuse candidates via RRF (top 20)
-        5. Rerank using BAAI/bge-reranker-v2-m3 (top 4-5)
-        6. Evaluate confidence gate against settings.rerank_confidence_threshold
-
-        Returns:
-            Tuple of:
-            - reranked_chunks (List[Dict])
-            - top_confidence (float)
-            - is_confident (bool)
-        """
+    ) -> tuple[list[dict[str, Any]], float, bool]:
+        """Returns (reranked_chunks, top_rerank_score, top_score >= threshold)."""
         search_queries = await cls.expand_queries(query, language)
-        dense_candidates: List[Dict[str, Any]] = []
-        bm25_candidates: List[Dict[str, Any]] = []
-
-        pool_size = max(settings.top_k_retrieval, 20)
-        retriever = ChromaRetriever.get_instance()
+        pool_size = settings.top_k_retrieval
         bm25 = cls.get_bm25()
 
-        # Gather dense & sparse results for all expanded queries
+        dense: list[dict[str, Any]] = []
+        vectors = await embeddings.embed(search_queries)
+        if vectors is None:
+            logger.warning("Embedding model unavailable; using BM25 candidates only.")
+        else:
+            for vec in vectors:
+                dense.extend(ChromaRetriever.search_by_vector(vec, top_k=pool_size))
+
+        sparse: list[dict[str, Any]] = []
         for q in search_queries:
-            # Dense retrieval
-            try:
-                dense_hits = retriever.search(query=q, n_results=pool_size)
-                dense_candidates.extend(dense_hits)
-            except Exception as d_err:
-                logger.error(f"Dense search error for '{q[:30]}': {d_err}")
+            sparse.extend(bm25.search(query=q, top_k=pool_size))
 
-            # BM25 retrieval
-            try:
-                bm25_hits = bm25.search(query=q, top_k=pool_size)
-                bm25_candidates.extend(bm25_hits)
-            except Exception as b_err:
-                logger.error(f"BM25 search error for '{q[:30]}': {b_err}")
-
-        # Deduplicate candidates within each channel
-        unique_dense = []
-        seen_dense = set()
-        for d in dense_candidates:
-            key = (d.get("book"), d.get("page"), d.get("text", "")[:60])
-            if key not in seen_dense:
-                seen_dense.add(key)
-                unique_dense.append(d)
-
-        unique_bm25 = []
-        seen_bm25 = set()
-        for b in bm25_candidates:
-            key = (b.get("book"), b.get("page"), b.get("text", "")[:60])
-            if key not in seen_bm25:
-                seen_bm25.add(key)
-                unique_bm25.append(b)
-
-        # Merge using Reciprocal Rank Fusion (take top 20 for cross-encoder reranking)
-        fused = cls._reciprocal_rank_fusion(unique_dense, unique_bm25, rrf_k=60)
-        top_candidates = fused[:pool_size]
-
-        if not top_candidates:
+        fused = cls._reciprocal_rank_fusion(cls._dedupe(dense), cls._dedupe(sparse))[:pool_size]
+        if not fused:
             return [], 0.0, False
 
-        # Cross-Encoder Reranking
-        reranked = RerankerService.rerank(
-            query=query,
-            candidates=top_candidates,
-            top_k=top_k,
-            expanded_queries=search_queries,
-        )
-
-        top_confidence = reranked[0].get("rerank_score", 0.0) if reranked else 0.0
-        is_confident = top_confidence >= settings.rerank_confidence_threshold
-
-        return reranked, top_confidence, is_confident
+        ranked = await reranker.rerank(query, fused, top_k=top_k)
+        top = ranked[0]["rerank_score"] if ranked else 0.0
+        return ranked, top, top >= settings.rerank_confidence_threshold
