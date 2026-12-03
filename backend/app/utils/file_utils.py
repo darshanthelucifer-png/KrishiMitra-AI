@@ -7,6 +7,8 @@ Learning Focus (Python Concepts):
 - Error Handling (try...except): Graceful fallbacks when reading complex or scanned PDFs.
 """
 
+import io
+import json
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +17,6 @@ from app.utils.text_utils import clean_text
 
 logger = get_logger(__name__)
 
-
-import io
-import json
 
 def is_garbled_or_empty(text: str) -> bool:
     """
@@ -80,17 +79,19 @@ def extract_pdf_pages(pdf_path: str | Path) -> list[dict[str, Any]]:
     companion_json = path_obj.with_suffix(".json")
     if companion_json.exists():
         try:
-            with open(companion_json, "r", encoding="utf-8") as jf:
+            with open(companion_json, encoding="utf-8") as jf:
                 data = json.load(jf)
                 for item in data.get("pages", []):
                     cleaned = clean_text(item.get("text", ""))
                     if cleaned and not is_garbled_or_empty(cleaned):
-                        pages_data.append({
-                            "page": item.get("page", 1),
-                            "text": cleaned,
-                            "book": book_name,
-                            "file_name": path_obj.name,
-                        })
+                        pages_data.append(
+                            {
+                                "page": item.get("page", 1),
+                                "text": cleaned,
+                                "book": book_name,
+                                "file_name": path_obj.name,
+                            }
+                        )
             if pages_data:
                 logger.info(f"Loaded {len(pages_data)} pages from companion JSON: {companion_json.name}")
                 return pages_data
@@ -109,7 +110,9 @@ def extract_pdf_pages(pdf_path: str | Path) -> list[dict[str, Any]]:
 
                 # Check if extracted text is garbled or empty (e.g. Helvetica font bug)
                 if is_garbled_or_empty(cleaned):
-                    logger.info(f"Page {page_index + 1} of {path_obj.name} has garbled/empty text. Attempting OCR fallback...")
+                    logger.info(
+                        f"Page {page_index + 1} of {path_obj.name} has garbled/empty text. Attempting OCR fallback..."
+                    )
                     ocr_text = ocr_page_fallback(page)
                     if ocr_text and not is_garbled_or_empty(ocr_text):
                         cleaned = ocr_text

@@ -15,7 +15,13 @@ from jose import JWTError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import create_access_token, create_refresh_token, decode_token, hash_password, verify_password
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    hash_password,
+    verify_password,
+)
 from app.models.user import User
 from app.schemas.auth import LoginRequest, RegisterRequest, Token
 
@@ -108,7 +114,7 @@ class AuthService:
                 raise credentials_exception
             user_id = int(user_id_str)
         except (JWTError, ValueError):
-            raise credentials_exception
+            raise credentials_exception from None
 
         user = AuthService.get_user_by_id(db, user_id)
         if not user:

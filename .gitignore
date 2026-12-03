@@ -13,6 +13,7 @@ backend/.env.*
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+!frontend/.env.android.example
 
 # Python artifacts & virtual environments
 __pycache__/
@@ -82,3 +83,6 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+
+# Generated at runtime
+data/audio_cache/

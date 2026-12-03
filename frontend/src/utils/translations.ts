@@ -47,6 +47,7 @@ export interface TranslationStrings {
   listen: string;
   stopListening: string;
   voiceInput: string;
+  micDenied: string;
   recordingVoice: string;
   groundedDisclaimer: string;
   sampleQuestion1: string;
@@ -124,6 +125,7 @@ export const translations: Record<Language, TranslationStrings> = {
     listen: 'ಧ್ವನಿ ಆಲಿಸಿ',
     stopListening: 'ನಿಲ್ಲಿಸಿ',
     voiceInput: 'ಮಾತನಾಡಿ ಕೇಳಿ',
+    micDenied: 'ಮೈಕ್ರೊಫೋನ್ ಅನುಮತಿ ಇಲ್ಲ. ಸೆಟ್ಟಿಂಗ್‌ನಲ್ಲಿ ಮೈಕ್ ಅನುಮತಿ ನೀಡಿ.',
     recordingVoice: 'ಧ್ವನಿ ರೆಕಾರ್ಡ್ ಆಗುತ್ತಿದೆ...',
     groundedDisclaimer: 'ಎಲ್ಲಾ ಉತ್ತರಗಳು ಅಧಿಕೃತ ಕೃಷಿ ಪುಸ್ತಕಗಳಿಂದಲೇ ಆಧಾರಿತವಾಗಿವೆ',
     sampleQuestion1: 'ರಾಗಿ ಬೆಳೆಯ ಬ್ಲಾಸ್ಟ್ ರೋಗ ನಿಯಂತ್ರಣ ಹೇಗೆ?',
@@ -199,6 +201,7 @@ export const translations: Record<Language, TranslationStrings> = {
     listen: 'सुनें',
     stopListening: 'रोकें',
     voiceInput: 'बोलकर पूछें',
+    micDenied: 'माइक्रोफ़ोन की अनुमति नहीं है। सेटिंग में माइक की अनुमति दें।',
     recordingVoice: 'आवाज़ रिकॉर्ड हो रही है...',
     groundedDisclaimer: 'सभी उत्तर प्रामाणिक कृषि पुस्तकों पर आधारित हैं',
     sampleQuestion1: 'रागी ब्लास्ट रोग का नियंत्रण कैसे करें?',
@@ -274,6 +277,7 @@ export const translations: Record<Language, TranslationStrings> = {
     listen: 'వినండి',
     stopListening: 'ఆపండి',
     voiceInput: 'మాట్లాడి అడగండి',
+    micDenied: 'మైక్రోఫోన్ అనుమతి లేదు. సెట్టింగ్స్‌లో మైక్ అనుమతి ఇవ్వండి.',
     recordingVoice: 'రికార్డ్ అవుతోంది...',
     groundedDisclaimer: 'అన్ని సమాధానాలు ప్రామాణిక వ్యవసాయ పుస్తకాల ఆధారంగా ఉంటాయి',
     sampleQuestion1: 'రాగి పంటలో అగ్గితెగులు నివారణ ఎలా?',
@@ -349,6 +353,7 @@ export const translations: Record<Language, TranslationStrings> = {
     listen: 'Listen',
     stopListening: 'Stop Audio',
     voiceInput: 'Speak Question',
+    micDenied: 'Microphone permission is off. Please allow the microphone in Settings.',
     recordingVoice: 'Recording speech...',
     groundedDisclaimer: 'Strictly grounded in university & state agriculture literature',
     sampleQuestion1: 'How to control Ragi blast disease effectively?',

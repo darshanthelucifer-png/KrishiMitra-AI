@@ -1,34 +1,35 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  Send, 
-  BookOpen, 
-  Volume2, 
-  VolumeX, 
-  Copy, 
-  Check, 
-  Sparkles, 
-  ChevronDown, 
-  ChevronUp, 
+import {
+  Send,
+  BookOpen,
+  Volume2,
+  VolumeX,
+  Copy,
+  Check,
+  Sparkles,
+  ChevronDown,
+  ChevronUp,
   HelpCircle,
   ShieldCheck,
   Mic,
   MicOff,
   Camera,
   ShoppingCart,
-  ExternalLink,
-  Globe,
   Layers,
   X,
   RefreshCw,
-  Store,
-  TrendingUp,
-  TrendingDown
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { translations } from '../utils/translations';
-import { api, TOKEN_STORAGE_KEY, APP_CLIENT_KEY } from '../services/api';
+import { api } from '../services/api';
 import { voiceService } from '../services/voiceService';
+import { speakText, stopSpeech } from '../services/speech';
 import { capturePhoto } from '../capacitor/camera';
+import { friendlyError, voiceUnavailableMessage } from '../utils/errors';
+
+let idCounter = 0;
+/** Unique message id (module-level so render stays pure). */
+const newId = () => `${Date.now()}-${idCounter++}`;
 
 interface Citation {
   book: string;
@@ -44,10 +45,9 @@ interface Message {
   imageUrl?: string;
   citations?: Citation[];
   recommendedProducts?: any[];
-  webSources?: any[];
-  mandiData?: any;
   modelUsed?: string;
   sourcesFound?: boolean;
+  language?: string;
   timestamp: Date;
 }
 
@@ -58,8 +58,6 @@ interface ChatResponse {
   sources_found: boolean;
   model_used: string;
   recommended_products?: any[];
-  web_sources?: any[];
-  mandi_data?: any;
 }
 
 interface ChatProps {
@@ -77,7 +75,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
       content: t.groundedDisclaimer + ' 🌾 ' + t.askAiDesc + '.',
       sourcesFound: true,
       timestamp: new Date(),
-    }
+    },
   ]);
 
   const [query, setQuery] = useState('');
@@ -92,11 +90,10 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
   const [isVoiceMode, setIsVoiceMode] = useState<boolean>(false);
   const [voiceStatus, setVoiceStatus] = useState<'idle' | 'listening' | 'thinking' | 'speaking'>('idle');
   const [liveTranscript, setLiveTranscript] = useState<string>('');
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
 
-  const recognitionRef = useRef<any>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
-  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -105,27 +102,17 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading, audioProcessing]);
 
-  // Clean up speech synthesis & audio player when unmounting
+  // Stop any playing audio and release the microphone when leaving the page.
   useEffect(() => {
+    const recorder = mediaRecorderRef;
     return () => {
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-      if (audioPlayerRef.current) {
-        audioPlayerRef.current.pause();
-      }
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-        } catch {
-          // ignore
-        }
-      }
+      stopSpeech();
+      if (recorder.current?.state === 'recording') recorder.current.stop();
     };
   }, []);
 
   const toggleCitation = (msgId: string) => {
-    setExpandedCitations(prev => ({ ...prev, [msgId]: !prev[msgId] }));
+    setExpandedCitations((prev) => ({ ...prev, [msgId]: !prev[msgId] }));
   };
 
   const handleCopy = (id: string, text: string) => {
@@ -134,170 +121,63 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  // Speak text aloud using SpeechSynthesis with Indic localization
-  const speakTextAloud = (rawText: string) => {
-    if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-
-    // Remove markdown symbols (asterisks, hashtags, bullets, URLs) for silky smooth voice output
-    const cleanText = rawText
-      .replace(/[*#_`]/g, '')
-      .replace(/https?:\/\/\S+/g, '')
-      .replace(/•/g, ', ')
-      .slice(0, 480);
-
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    const langCodes: Record<string, string> = {
-      kn: 'kn-IN',
-      hi: 'hi-IN',
-      te: 'te-IN',
-      en: 'en-IN'
-    };
-    utterance.lang = langCodes[language] || 'en-IN';
-    utterance.rate = 0.93;
-    utterance.pitch = 1.02;
-
-    utterance.onstart = () => {
-      setVoiceStatus('speaking');
-    };
-    utterance.onend = () => {
-      setVoiceStatus('idle');
-      setSpeakingId(null);
-    };
-    utterance.onerror = () => {
-      setVoiceStatus('idle');
-      setSpeakingId(null);
-    };
-
-    window.speechSynthesis.speak(utterance);
+  const stopAudio = () => {
+    stopSpeech();
+    setSpeakingId(null);
+    setVoiceStatus('idle');
   };
 
-  const handleSpeak = async (id: string, text: string) => {
+  /** Speaks an answer in the language it was written in (see services/speech.ts). */
+  const speak = async (text: string, lang: string, preparedAudio?: string | null) => {
+    setVoiceNotice(null);
+    const spoke = await speakText(text, lang, { preparedAudio, onStart: () => setVoiceStatus('speaking') });
+    setSpeakingId(null);
+    setVoiceStatus('idle');
+    if (!spoke) setVoiceNotice(voiceUnavailableMessage(language));
+  };
+
+  const handleSpeak = (id: string, text: string, lang: string) => {
     if (speakingId === id) {
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-      if (audioPlayerRef.current) {
-        audioPlayerRef.current.pause();
-      }
-      setSpeakingId(null);
-      setVoiceStatus('idle');
+      stopAudio();
       return;
     }
-
+    stopAudio();
     setSpeakingId(id);
-    speakTextAloud(text);
+    speak(text, lang);
   };
 
-  // Real-time Web Speech Recognition (Google / Chrome / Android / Safari native speech)
-  const startSpeechRecognition = (openModal = false) => {
-    if (openModal) {
-      setIsVoiceMode(true);
-    }
-    setVoiceStatus('listening');
+  // Records with MediaRecorder and sends the audio to the backend (works in the Android WebView,
+  // where the Web Speech API is not available).
+  const startRecording = async (openModal = false) => {
+    if (openModal) setIsVoiceMode(true);
+    stopAudio();
+    setVoiceNotice(null);
     setLiveTranscript('');
-
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-    if (SpeechRec) {
-      try {
-        if (recognitionRef.current) {
-          try { recognitionRef.current.abort(); } catch {}
-        }
-
-        const recognition = new SpeechRec();
-        recognitionRef.current = recognition;
-
-        const langCodes: Record<string, string> = {
-          kn: 'kn-IN',
-          hi: 'hi-IN',
-          te: 'te-IN',
-          en: 'en-IN'
-        };
-        recognition.lang = langCodes[language] || 'en-IN';
-        recognition.continuous = false;
-        recognition.interimResults = true;
-
-        recognition.onstart = () => {
-          setIsRecording(true);
-          setVoiceStatus('listening');
-        };
-
-        recognition.onresult = (event: any) => {
-          let current = '';
-          for (let i = 0; i < event.results.length; i++) {
-            current += event.results[i][0].transcript;
-          }
-          if (current) {
-            setQuery(current);
-            setLiveTranscript(current);
-          }
-        };
-
-        recognition.onerror = (event: any) => {
-          console.warn('SpeechRecognition notice:', event.error);
-          setIsRecording(false);
-          if (event.error !== 'no-speech') {
-            setVoiceStatus('idle');
-          }
-        };
-
-        recognition.onend = () => {
-          setIsRecording(false);
-          const finalCandidate = liveTranscript.trim() || query.trim();
-          if (finalCandidate) {
-            submitQuery(finalCandidate, true);
-          } else {
-            setVoiceStatus('idle');
-          }
-        };
-
-        recognition.start();
-        return;
-      } catch (err) {
-        console.warn('SpeechRecognition failed, falling back to MediaRecorder:', err);
-      }
-    }
-
-    // Fallback: MediaRecorder stream
-    startMediaRecorderFallback();
-  };
-
-  const stopSpeechRecognition = () => {
-    if (recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch {}
-    }
-    if (mediaRecorderRef.current && isRecording) {
-      try { mediaRecorderRef.current.stop(); } catch {}
-    }
-    setIsRecording(false);
-  };
-
-  const startMediaRecorderFallback = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
       audioChunksRef.current = [];
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) audioChunksRef.current.push(event.data);
       };
-
-      mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        stream.getTracks().forEach(track => track.stop());
-        await processVoiceBlob(audioBlob);
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        setIsRecording(false);
+        const type = recorder.mimeType || 'audio/webm';
+        await processVoiceBlob(new Blob(audioChunksRef.current, { type }));
       };
-
-      mediaRecorder.start();
+      recorder.start();
       setIsRecording(true);
+      setVoiceStatus('listening');
     } catch {
-      alert('Microphone access denied or not available. Please allow microphone permissions.');
+      setVoiceNotice(t.micDenied);
       setVoiceStatus('idle');
     }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop();
   };
 
   const processVoiceBlob = async (audioBlob: Blob) => {
@@ -306,35 +186,29 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
     setVoiceStatus('thinking');
     try {
       const resp = await voiceService.voiceQuery(audioBlob, language);
-      
+      setLiveTranscript(resp.transcription);
+
       const userMsg: Message = {
-        id: Date.now().toString(),
+        id: newId(),
         role: 'user',
         content: resp.transcription || '🎙️ ' + t.voiceInput,
         timestamp: new Date(),
       };
-
       const assistantMsg: Message = {
-        id: (Date.now() + 1).toString(),
+        id: newId(),
         role: 'assistant',
         content: resp.answer,
+        language: resp.language,
         citations: resp.citations,
-        recommendedProducts: (resp as any).recommended_products,
-        webSources: (resp as any).web_sources,
-        mandiData: (resp as any).mandi_data,
         sourcesFound: resp.sources_found,
         modelUsed: `${resp.model_stt} + ${resp.model_tts}`,
         timestamp: new Date(),
       };
-
-      setMessages(prev => [...prev, userMsg, assistantMsg]);
-      if (resp.citations && resp.citations.length > 0) {
-        setExpandedCitations(prev => ({ ...prev, [assistantMsg.id]: true }));
-      }
-
-      speakTextAloud(resp.answer);
-    } catch (err: any) {
-      alert(err.message || 'Voice recognition error');
+      setMessages((prev) => [...prev, userMsg, assistantMsg]);
+      setSpeakingId(assistantMsg.id);
+      await speak(resp.answer, resp.language, resp.audio_base64);
+    } catch (err) {
+      setVoiceNotice(friendlyError(err, language));
       setVoiceStatus('idle');
     } finally {
       setAudioProcessing(false);
@@ -348,13 +222,13 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
     if (!text || loading) return;
 
     const userMessage: Message = {
-      id: Date.now().toString(),
+      id: newId(),
       role: 'user',
       content: text,
       timestamp: new Date(),
     };
 
-    setMessages(prev => [...prev, userMessage]);
+    setMessages((prev) => [...prev, userMessage]);
     setQuery('');
     setLoading(true);
     if (autoSpeak || isVoiceMode) {
@@ -365,42 +239,37 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
       const resp = await api.post<ChatResponse>('chat', {
         query: text,
         language,
-        n_results: 3
+        n_results: 3,
       });
 
       const assistantMessage: Message = {
-        id: (Date.now() + 1).toString(),
+        id: newId(),
         role: 'assistant',
         content: resp.answer,
+        language: resp.language,
         citations: resp.citations,
         recommendedProducts: resp.recommended_products,
-        webSources: resp.web_sources,
-        mandiData: resp.mandi_data,
         sourcesFound: resp.sources_found,
         modelUsed: resp.model_used,
         timestamp: new Date(),
       };
 
-      setMessages(prev => [...prev, assistantMessage]);
-
-      // Auto-expand citations if sources found
-      if (resp.citations && resp.citations.length > 0) {
-        setExpandedCitations(prev => ({ ...prev, [assistantMessage.id]: true }));
-      }
+      setMessages((prev) => [...prev, assistantMessage]);
 
       // If user invoked speech or in Siri voice mode, speak answer automatically!
       if (autoSpeak || isVoiceMode) {
-        speakTextAloud(resp.answer);
+        setSpeakingId(assistantMessage.id);
+        speak(resp.answer, resp.language);
       }
     } catch (err: any) {
       const errorMessage: Message = {
-        id: (Date.now() + 1).toString(),
+        id: newId(),
         role: 'assistant',
-        content: err?.message || 'Error communicating with KrishiMitra AI. Please check your network.',
+        content: friendlyError(err, language),
         sourcesFound: false,
         timestamp: new Date(),
       };
-      setMessages(prev => [...prev, errorMessage]);
+      setMessages((prev) => [...prev, errorMessage]);
       setVoiceStatus('idle');
     } finally {
       setLoading(false);
@@ -413,16 +282,17 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
       const captured = await capturePhoto();
       if (!captured?.dataUrl) return;
 
-      const userMsgId = 'user-' + Date.now();
-      const userText = language === 'kn' 
-        ? 'ನನ್ನ ಬೆಳೆಯ ಎಲೆಯ ಫೋಟೋವನ್ನು ವಿಶ್ಲೇಷಿಸಿ ರೋಗ ಪತ್ತೆಹಚ್ಚಿ' 
-        : language === 'hi' 
-        ? 'मेरी फसल की पत्ती की जांच करके बीमारी बताएं' 
-        : language === 'te' 
-        ? 'నా పంట ఆకును విశ్లేషించి తెగులును గుర్తించండి' 
-        : 'Please analyze this crop leaf for diseases and suggest treatments';
+      const userMsgId = newId();
+      const userText =
+        language === 'kn'
+          ? 'ನನ್ನ ಬೆಳೆಯ ಎಲೆಯ ಫೋಟೋವನ್ನು ವಿಶ್ಲೇಷಿಸಿ ರೋಗ ಪತ್ತೆಹಚ್ಚಿ'
+          : language === 'hi'
+            ? 'मेरी फसल की पत्ती की जांच करके बीमारी बताएं'
+            : language === 'te'
+              ? 'నా పంట ఆకును విశ్లేషించి తెగులును గుర్తించండి'
+              : 'Please analyze this crop leaf for diseases and suggest treatments';
 
-      setMessages(prev => [
+      setMessages((prev) => [
         ...prev,
         {
           id: userMsgId,
@@ -430,7 +300,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
           content: userText,
           imageUrl: captured.dataUrl,
           timestamp: new Date(),
-        }
+        },
       ]);
 
       setLoading(true);
@@ -445,24 +315,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
         formData.append('file', blob, uploadName);
       }
 
-      const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api/v1';
-      const token = localStorage.getItem(TOKEN_STORAGE_KEY);
-      const headers: Record<string, string> = {
-        'X-App-Client-Key': APP_CLIENT_KEY,
-      };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const res = await fetch(`${API_BASE}/disease?language=${language}`, {
-        method: 'POST',
-        headers,
-        body: formData,
-      });
-
-      if (!res.ok) {
-        throw new Error('Disease analysis failed.');
-      }
-
-      const data = await res.json();
+      const data = await api.upload<any>(`disease?language=${language}`, formData);
       const isHealthy = data.is_healthy;
 
       let answerText = '';
@@ -484,7 +337,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
           : `⚠️ **Plant Disease Detected!**\n\n🌾 Crop: **${data.crop}**\n🔬 Pathology: **${data.disease_name}**\n🚨 Severity: **${data.severity.toUpperCase()}**\n📊 Confidence: **${Math.round(data.confidence * 100)}%**\n\n**Observed Symptoms:**\n${data.symptoms.map((s: string) => '• ' + s).join('\n')}\n\n**University-Recommended Treatments:**\n${data.treatments.map((t: any, i: number) => `${i + 1}. **${t.title}** (${t.category}): ${t.description}`).join('\n')}`;
       }
 
-      const assistantMsgId = 'assistant-' + Date.now();
+      const assistantMsgId = newId();
       const assistantMsg: Message = {
         id: assistantMsgId,
         role: 'assistant',
@@ -496,20 +349,20 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
         timestamp: new Date(),
       };
 
-      setMessages(prev => [...prev, assistantMsg]);
-      if (data.citations && data.citations.length > 0) {
-        setExpandedCitations(prev => ({ ...prev, [assistantMsgId]: true }));
-      }
-    } catch (err: any) {
-      setMessages(prev => [
+      setMessages((prev) => [...prev, assistantMsg]);
+    } catch {
+      setMessages((prev) => [
         ...prev,
         {
-          id: 'error-' + Date.now(),
+          id: newId(),
           role: 'assistant',
-          content: language === 'kn' ? 'ಕ್ಷಮಿಸಿ, ಎಲೆಯ ಫೋಟೋವನ್ನು ವಿಶ್ಲೇಷಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಸ್ಪಷ್ಟವಾದ ಫೋಟೋವನ್ನು ಮತ್ತೆ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.' : 'Sorry, could not analyze the leaf image. Please try uploading a clearer photo.',
+          content:
+            language === 'kn'
+              ? 'ಕ್ಷಮಿಸಿ, ಎಲೆಯ ಫೋಟೋವನ್ನು ವಿಶ್ಲೇಷಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಸ್ಪಷ್ಟವಾದ ಫೋಟೋವನ್ನು ಮತ್ತೆ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.'
+              : 'Sorry, could not analyze the leaf image. Please try uploading a clearer photo.',
           sourcesFound: false,
           timestamp: new Date(),
-        }
+        },
       ]);
     } finally {
       setLoading(false);
@@ -522,19 +375,51 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
   };
 
   const sampleQuestions = [
-    language === 'kn' ? 'ದಾವಣಗೆರೆ ಮಾರುಕಟ್ಟೆಯಲ್ಲಿ ರಾಗಿ ಬೆಲೆ ಎಷ್ಟು?' : language === 'hi' ? 'कोलार मंडी में टमाटर का भाव क्या है?' : language === 'te' ? 'గుంటూరు మార్కెట్లో మిరప ధర ఎంత?' : 'What is the APMC price of cotton in Raichur?',
-    language === 'kn' ? 'ಟೊಮೆಟೊ ಎಲೆ ಮುದುರು ರೋಗಕ್ಕೆ ಏನು ಔಷಧ?' : language === 'hi' ? 'टमाटर के मरोड़िया रोग की दवा क्या है?' : language === 'te' ? 'టమోటా ఆకు ముడత నివారణ ఏమిటి?' : 'What is the remedy for tomato leaf curl?',
-    language === 'kn' ? 'ಮೆಣಸಿನಕಾಯಿ ಮುರಡ ರೋಗ ನಿವಾರಣೆ ಹೇಗೆ?' : language === 'hi' ? 'मिर्च में थ्रिप्स और मरोड़िया का उपाय' : language === 'te' ? 'మిరపలో తామర పురుగుల నివారణ చర్యలు' : 'How to control chilli thrips & murda?',
-    language === 'kn' ? 'ಹತ್ತಿಯ ಕಾಯಿಕೊರಕ ಹುಳು ನಿಯಂತ್ರಣ ಹೇಗೆ?' : language === 'hi' ? 'कपास की गुलाबी सुंडी का नियंत्रण' : language === 'te' ? 'పత్తిలో గులాబీ రంగు పురుగు నివారణ' : 'Pink bollworm control in cotton',
-    t.sampleQuestion2
+    language === 'kn'
+      ? 'ದಾವಣಗೆರೆ ಮಾರುಕಟ್ಟೆಯಲ್ಲಿ ರಾಗಿ ಬೆಲೆ ಎಷ್ಟು?'
+      : language === 'hi'
+        ? 'कोलार मंडी में टमाटर का भाव क्या है?'
+        : language === 'te'
+          ? 'గుంటూరు మార్కెట్లో మిరప ధర ఎంత?'
+          : 'What is the APMC price of cotton in Raichur?',
+    language === 'kn'
+      ? 'ಟೊಮೆಟೊ ಎಲೆ ಮುದುರು ರೋಗಕ್ಕೆ ಏನು ಔಷಧ?'
+      : language === 'hi'
+        ? 'टमाटर के मरोड़िया रोग की दवा क्या है?'
+        : language === 'te'
+          ? 'టమోటా ఆకు ముడత నివారణ ఏమిటి?'
+          : 'What is the remedy for tomato leaf curl?',
+    language === 'kn'
+      ? 'ಮೆಣಸಿನಕಾಯಿ ಮುರಡ ರೋಗ ನಿವಾರಣೆ ಹೇಗೆ?'
+      : language === 'hi'
+        ? 'मिर्च में थ्रिप्स और मरोड़िया का उपाय'
+        : language === 'te'
+          ? 'మిరపలో తామర పురుగుల నివారణ చర్యలు'
+          : 'How to control chilli thrips & murda?',
+    language === 'kn'
+      ? 'ಹತ್ತಿಯ ಕಾಯಿಕೊರಕ ಹುಳು ನಿಯಂತ್ರಣ ಹೇಗೆ?'
+      : language === 'hi'
+        ? 'कपास की गुलाबी सुंडी का नियंत्रण'
+        : language === 'te'
+          ? 'పత్తిలో గులాబీ రంగు పురుగు నివారణ'
+          : 'Pink bollworm control in cotton',
+    t.sampleQuestion2,
   ];
 
   return (
-    <div style={{ maxWidth: '850px', margin: '0 auto', display: 'flex', flexDirection: 'column', height: 'calc(100vh - 120px)', position: 'relative' }}>
-      
+    <div
+      style={{
+        maxWidth: '850px',
+        margin: '0 auto',
+        display: 'flex',
+        flexDirection: 'column',
+        height: 'calc(100vh - 120px)',
+        position: 'relative',
+      }}
+    >
       {/* Siri / ChatGPT Voice Assistant Modal */}
       {isVoiceMode && (
-        <div 
+        <div
           style={{
             position: 'absolute',
             top: 0,
@@ -552,27 +437,29 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
             padding: '24px 20px',
             color: 'white',
             boxShadow: '0 20px 50px rgba(0,0,0,0.5)',
-            border: '1.5px solid rgba(52, 211, 153, 0.3)'
+            border: '1.5px solid rgba(52, 211, 153, 0.3)',
           }}
         >
           {/* Modal Header */}
-          <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div
+            style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className="badge badge-gold" style={{ background: 'rgba(245, 158, 11, 0.25)', color: '#fef3c7' }}>
-                🎙️ SIRI / CHATGPT VOICE
+              <span
+                className="badge badge-gold"
+                style={{ background: 'rgba(245, 158, 11, 0.25)', color: '#fef3c7' }}
+              >
+                🎙️ VOICE
               </span>
-              <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                {language.toUpperCase()}
-              </span>
+              <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>{language.toUpperCase()}</span>
             </div>
 
             <button
               type="button"
               onClick={() => {
                 setIsVoiceMode(false);
-                if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-                stopSpeechRecognition();
-                setVoiceStatus('idle');
+                stopRecording();
+                stopAudio();
               }}
               style={{
                 background: 'rgba(255,255,255,0.1)',
@@ -584,7 +471,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: 'pointer'
+                cursor: 'pointer',
               }}
             >
               <X size={20} />
@@ -593,16 +480,15 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
 
           {/* Center 3D Voice Orb */}
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', margin: 'auto 0' }}>
-            <div 
+            <div
               style={{ position: 'relative', cursor: 'pointer' }}
               onClick={() => {
                 if (voiceStatus === 'listening') {
-                  stopSpeechRecognition();
+                  stopRecording();
                 } else if (voiceStatus === 'speaking') {
-                  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-                  setVoiceStatus('idle');
-                } else {
-                  startSpeechRecognition(false);
+                  stopAudio();
+                } else if (voiceStatus === 'idle') {
+                  startRecording(false);
                 }
               }}
             >
@@ -620,7 +506,11 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                 {voiceStatus === 'listening' ? (
                   <Mic size={48} color="white" />
                 ) : voiceStatus === 'thinking' ? (
-                  <RefreshCw size={44} color="white" style={{ animation: 'siriRotate 1.5s linear infinite' }} />
+                  <RefreshCw
+                    size={44}
+                    color="white"
+                    style={{ animation: 'siriRotate 1.5s linear infinite' }}
+                  />
                 ) : voiceStatus === 'speaking' ? (
                   <Volume2 size={48} color="white" />
                 ) : (
@@ -631,27 +521,77 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
 
             {/* Status Heading */}
             <div style={{ marginTop: '28px', textAlign: 'center' }}>
-              <h3 style={{ fontSize: '1.35rem', fontWeight: 700, margin: '0 0 6px 0', color: voiceStatus === 'listening' ? '#60a5fa' : voiceStatus === 'thinking' ? '#fbbf24' : voiceStatus === 'speaking' ? '#4ade80' : '#f1f5f9' }}>
+              <h3
+                style={{
+                  fontSize: '1.35rem',
+                  fontWeight: 700,
+                  margin: '0 0 6px 0',
+                  color:
+                    voiceStatus === 'listening'
+                      ? '#60a5fa'
+                      : voiceStatus === 'thinking'
+                        ? '#fbbf24'
+                        : voiceStatus === 'speaking'
+                          ? '#4ade80'
+                          : '#f1f5f9',
+                }}
+              >
                 {voiceStatus === 'listening'
-                  ? (language === 'kn' ? 'ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದೆ... ಮಾತನಾಡಿ' : language === 'hi' ? 'सुन रहे हैं... बोलिए' : language === 'te' ? 'వింటున్నాము... మాట్లాడండి' : 'Listening... Speak now')
+                  ? language === 'kn'
+                    ? 'ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದೆ... ಮಾತನಾಡಿ'
+                    : language === 'hi'
+                      ? 'सुन रहे हैं... बोलिए'
+                      : language === 'te'
+                        ? 'వింటున్నాము... మాట్లాడండి'
+                        : 'Listening... Speak now'
                   : voiceStatus === 'thinking'
-                  ? (language === 'kn' ? 'ಕೃಷಿ ತಜ್ಞರ ವಿಶ್ಲೇಷಣೆ...' : language === 'hi' ? 'कृषि विशेषज्ञ विश्लेषण...' : language === 'te' ? 'విశ్లేషిస్తోంది...' : 'Agronomist Analyzing...')
-                  : voiceStatus === 'speaking'
-                  ? (language === 'kn' ? 'ಉತ್ತರಿಸುತ್ತಿದೆ...' : language === 'hi' ? 'उत्तर दे रहे हैं...' : language === 'te' ? 'సమాధానం ఇస్తోంది...' : 'Speaking Answer...')
-                  : (language === 'kn' ? 'ಮುಟ್ಟಿ ಮಾತನಾಡಿ (Tap Orb to Speak)' : language === 'hi' ? 'बोलने के लिए टैप करें' : language === 'te' ? 'మాట్లాడటానికి తాకండి' : 'Tap Orb to Speak')}
+                    ? language === 'kn'
+                      ? 'ಕೃಷಿ ತಜ್ಞರ ವಿಶ್ಲೇಷಣೆ...'
+                      : language === 'hi'
+                        ? 'कृषि विशेषज्ञ विश्लेषण...'
+                        : language === 'te'
+                          ? 'విశ్లేషిస్తోంది...'
+                          : 'Agronomist Analyzing...'
+                    : voiceStatus === 'speaking'
+                      ? language === 'kn'
+                        ? 'ಉತ್ತರಿಸುತ್ತಿದೆ...'
+                        : language === 'hi'
+                          ? 'उत्तर दे रहे हैं...'
+                          : language === 'te'
+                            ? 'సమాధానం ఇస్తోంది...'
+                            : 'Speaking Answer...'
+                      : language === 'kn'
+                        ? 'ಮುಟ್ಟಿ ಮಾತನಾಡಿ (Tap Orb to Speak)'
+                        : language === 'hi'
+                          ? 'बोलने के लिए टैप करें'
+                          : language === 'te'
+                            ? 'మాట్లాడటానికి తాకండి'
+                            : 'Tap Orb to Speak'}
               </h3>
 
               <p style={{ margin: 0, fontSize: '0.85rem', color: '#94a3b8' }}>
-                {language === 'kn' ? 'ಯಾವುದೇ ಬೆಳೆ, ರೋಗ ಅಥವಾ ಗೊಬ್ಬರದ ಬಗ್ಗೆ ಸ್ಪಷ್ಟವಾಗಿ ಕೇಳಿ' :
-                 language === 'hi' ? 'किसी भी फसल, रोग या खाद के बारे में पूछें' :
-                 language === 'te' ? 'ఏదైనా పంట, తెగులు లేదా ఎరువుల గురించి అడగండి' :
-                 'Ask any crop protection, fertilizer or farming question'}
+                {language === 'kn'
+                  ? 'ಯಾವುದೇ ಬೆಳೆ, ರೋಗ ಅಥವಾ ಗೊಬ್ಬರದ ಬಗ್ಗೆ ಸ್ಪಷ್ಟವಾಗಿ ಕೇಳಿ'
+                  : language === 'hi'
+                    ? 'किसी भी फसल, रोग या खाद के बारे में पूछें'
+                    : language === 'te'
+                      ? 'ఏదైనా పంట, తెగులు లేదా ఎరువుల గురించి అడగండి'
+                      : 'Ask any crop protection, fertilizer or farming question'}
               </p>
             </div>
 
+            {voiceNotice && (
+              <p
+                role="status"
+                style={{ marginTop: '16px', color: '#fde68a', textAlign: 'center', maxWidth: '90%' }}
+              >
+                {voiceNotice}
+              </p>
+            )}
+
             {/* Live Subtitle Transcript */}
             {(liveTranscript || query) && (
-              <div 
+              <div
                 style={{
                   marginTop: '20px',
                   padding: '12px 20px',
@@ -663,7 +603,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                   fontSize: '1.05rem',
                   color: '#fef3c7',
                   fontWeight: 600,
-                  border: '1px solid rgba(255, 255, 255, 0.15)'
+                  border: '1px solid rgba(255, 255, 255, 0.15)',
                 }}
               >
                 "{liveTranscript || query}"
@@ -674,9 +614,23 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
           {/* Bottom Quick Chips */}
           <div style={{ width: '100%' }}>
             <div style={{ fontSize: '0.78rem', color: '#94a3b8', textAlign: 'center', marginBottom: '8px' }}>
-              {language === 'kn' ? '💡 ಮಾದರಿ ಪ್ರಶ್ನೆಗಳು (ಟ್ಯಾಪ್ ಮಾಡಿ ಕೇಳಿ):' : language === 'hi' ? '💡 उदाहरण प्रश्न (टैप करें):' : language === 'te' ? '💡 ఉదాహరణ ప్రశ్నలు:' : '💡 Sample Prompts (Tap to ask):'}
+              {language === 'kn'
+                ? '💡 ಮಾದರಿ ಪ್ರಶ್ನೆಗಳು (ಟ್ಯಾಪ್ ಮಾಡಿ ಕೇಳಿ):'
+                : language === 'hi'
+                  ? '💡 उदाहरण प्रश्न (टैप करें):'
+                  : language === 'te'
+                    ? '💡 ఉదాహరణ ప్రశ్నలు:'
+                    : '💡 Sample Prompts (Tap to ask):'}
             </div>
-            <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '6px', justifyContent: 'center' }}>
+            <div
+              style={{
+                display: 'flex',
+                gap: '8px',
+                overflowX: 'auto',
+                paddingBottom: '6px',
+                justifyContent: 'center',
+              }}
+            >
               {sampleQuestions.slice(0, 3).map((sq, sIdx) => (
                 <button
                   key={sIdx}
@@ -690,7 +644,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                     color: 'white',
                     fontSize: '0.78rem',
                     cursor: 'pointer',
-                    whiteSpace: 'nowrap'
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   {sq}
@@ -702,16 +656,16 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
       )}
 
       {/* Header Info Banner */}
-      <div 
-        className="card" 
-        style={{ 
-          margin: '0 0 16px 0', 
-          padding: '14px 20px', 
-          display: 'flex', 
-          alignItems: 'center', 
+      <div
+        className="card"
+        style={{
+          margin: '0 0 16px 0',
+          padding: '14px 20px',
+          display: 'flex',
+          alignItems: 'center',
           justifyContent: 'space-between',
           background: 'linear-gradient(135deg, var(--primary-900), var(--primary-800))',
-          color: 'white'
+          color: 'white',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -722,7 +676,15 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
             <h2 style={{ fontSize: '1.1rem', margin: 0, fontWeight: 700, color: '#fef3c7' }}>
               {t.askAiTitle}
             </h2>
-            <div style={{ fontSize: '0.8rem', color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div
+              style={{
+                fontSize: '0.8rem',
+                color: '#e2e8f0',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
               <ShieldCheck size={14} color="#34d399" />
               <span>{t.groundedDisclaimer}</span>
             </div>
@@ -733,7 +695,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
           {/* Siri / ChatGPT Voice Assistant Trigger Button */}
           <button
             type="button"
-            onClick={() => startSpeechRecognition(true)}
+            onClick={() => startRecording(true)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -746,28 +708,35 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
               boxShadow: '0 2px 8px rgba(16, 185, 129, 0.4)',
               cursor: 'pointer',
               fontWeight: 700,
-              fontSize: '0.8rem'
+              fontSize: '0.8rem',
             }}
           >
             <Mic size={15} />
-            <span>SIRI VOICE</span>
+            <span>VOICE</span>
           </button>
 
-          <div style={{ fontSize: '0.75rem', background: 'rgba(255,255,255,0.15)', padding: '4px 10px', borderRadius: 'var(--radius-full)' }}>
+          <div
+            style={{
+              fontSize: '0.75rem',
+              background: 'rgba(255,255,255,0.15)',
+              padding: '4px 10px',
+              borderRadius: 'var(--radius-full)',
+            }}
+          >
             {language.toUpperCase()}
           </div>
         </div>
       </div>
 
       {/* Messages Thread Container */}
-      <div 
-        style={{ 
-          flex: 1, 
-          overflowY: 'auto', 
-          padding: '8px 4px', 
-          display: 'flex', 
-          flexDirection: 'column', 
-          gap: '16px' 
+      <div
+        style={{
+          flex: 1,
+          overflowY: 'auto',
+          padding: '8px 4px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '16px',
         }}
       >
         {messages.map((msg) => {
@@ -776,16 +745,16 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
           const isSpeaking = speakingId === msg.id;
 
           return (
-            <div 
+            <div
               key={msg.id}
               style={{
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: isUser ? 'flex-end' : 'flex-start',
-                maxWidth: '100%'
+                maxWidth: '100%',
               }}
             >
-              <div 
+              <div
                 style={{
                   maxWidth: isUser ? '85%' : '92%',
                   padding: '16px 20px',
@@ -800,139 +769,106 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
               >
                 {/* Uploaded Leaf Preview if attached */}
                 {msg.imageUrl && (
-                  <div style={{ marginBottom: '12px', borderRadius: '12px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.2)' }}>
-                    <img 
-                      src={msg.imageUrl} 
-                      alt="Uploaded Crop Leaf" 
-                      style={{ width: '100%', maxHeight: '200px', objectFit: 'cover', display: 'block' }} 
+                  <div
+                    style={{
+                      marginBottom: '12px',
+                      borderRadius: '12px',
+                      overflow: 'hidden',
+                      border: '1px solid rgba(255,255,255,0.2)',
+                    }}
+                  >
+                    <img
+                      src={msg.imageUrl}
+                      alt="Uploaded Crop Leaf"
+                      style={{ width: '100%', maxHeight: '200px', objectFit: 'cover', display: 'block' }}
                     />
                   </div>
                 )}
 
-                <div style={{ whiteSpace: 'pre-line', fontSize: '0.98rem' }}>
-                  {msg.content}
-                </div>
-
-                {/* APMC Mandi Market Telemetry Card */}
-                {!isUser && msg.mandiData && msg.mandiData.records && msg.mandiData.records.length > 0 && (
-                  <div
-                    style={{
-                      marginTop: '14px',
-                      background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)',
-                      borderRadius: '12px',
-                      border: '1.5px solid #a7f3d0',
-                      padding: '14px',
-                      boxShadow: '0 2px 8px rgba(16, 185, 129, 0.08)'
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Store size={16} color="#059669" />
-                        <span style={{ fontWeight: 700, fontSize: '0.85rem', color: '#065f46' }}>
-                          {msg.mandiData.records[0].market_local || msg.mandiData.records[0].market}
-                        </span>
-                      </div>
-                      <span
-                        style={{
-                          background: '#d1fae5',
-                          color: '#065f46',
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px'
-                        }}
-                      >
-                        {msg.mandiData.records[0].daily_trend === 'up' ? (
-                          <><TrendingUp size={12} color="#059669" /> +{msg.mandiData.records[0].daily_change_pct}%</>
-                        ) : msg.mandiData.records[0].daily_trend === 'down' ? (
-                          <><TrendingDown size={12} color="#dc2626" /> {msg.mandiData.records[0].daily_change_pct}%</>
-                        ) : (
-                          '• STABLE'
-                        )}
-                      </span>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '6px' }}>
-                      <span style={{ fontSize: '1.4rem', fontWeight: 800, color: '#047857' }}>
-                        ₹{msg.mandiData.records[0].modal_price.toLocaleString()}
-                      </span>
-                      <span style={{ fontSize: '0.8rem', color: '#475569', fontWeight: 600 }}>
-                        / {msg.mandiData.records[0].price_unit || 'Quintal'}
-                      </span>
-                    </div>
-
-                    <div style={{ fontSize: '0.78rem', color: '#334155', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                      <span><strong>Min-Max:</strong> ₹{msg.mandiData.records[0].min_price.toLocaleString()} - ₹{msg.mandiData.records[0].max_price.toLocaleString()}</span>
-                      <span><strong>Arrivals:</strong> {msg.mandiData.records[0].arrivals_tonnes} MT</span>
-                      <span><strong>Variety:</strong> {msg.mandiData.records[0].variety}</span>
-                    </div>
-
-                    <div style={{ marginTop: '8px', fontSize: '0.72rem', color: '#059669', fontWeight: 600 }}>
-                      ✓ {msg.mandiData.attribution || 'Agmarknet / Karnataka APMC'}
-                    </div>
-                  </div>
-                )}
+                <div style={{ whiteSpace: 'pre-line', fontSize: '0.98rem' }}>{msg.content}</div>
 
                 {/* Sources & Verified Citations */}
                 {!isUser && msg.citations && msg.citations.length > 0 && (
-                  <div 
-                    style={{ 
-                      marginTop: '14px', 
-                      background: 'var(--primary-50)', 
-                      borderRadius: '12px', 
-                      border: '1px solid var(--primary-200)',
-                      overflow: 'hidden'
-                    }}
-                  >
+                  <div style={{ marginTop: '10px' }}>
                     <button
                       type="button"
+                      aria-expanded={!!isExpanded}
                       onClick={() => toggleCitation(msg.id)}
                       style={{
-                        width: '100%',
-                        padding: '8px 12px',
+                        padding: '2px 0',
                         background: 'transparent',
                         border: 'none',
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'space-between',
-                        fontSize: '0.82rem',
-                        fontWeight: 600,
-                        color: 'var(--primary-900)'
+                        gap: '6px',
+                        fontSize: '0.75rem',
+                        fontWeight: 500,
+                        color: 'var(--text-muted)',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <BookOpen size={15} color="var(--primary-700)" />
-                        <span>{t.sourcesTitle} ({msg.citations.length})</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <BookOpen size={13} />
+                        <span>
+                          {t.sourcesTitle} ({msg.citations.length})
+                        </span>
                       </div>
-                      {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                      {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                     </button>
 
                     {isExpanded && (
-                      <div style={{ padding: '4px 12px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div
+                        style={{
+                          padding: '4px 12px 12px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                        }}
+                      >
                         {msg.citations.map((cite, cIdx) => (
-                          <div 
-                            key={cIdx} 
-                            style={{ 
-                              background: 'white', 
-                              padding: '10px 12px', 
-                              borderRadius: '8px', 
+                          <div
+                            key={cIdx}
+                            style={{
+                              background: 'white',
+                              padding: '10px 12px',
+                              borderRadius: '8px',
                               border: '1px solid var(--primary-100)',
-                              fontSize: '0.85rem'
+                              fontSize: '0.85rem',
                             }}
                           >
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                marginBottom: '4px',
+                              }}
+                            >
                               <span style={{ fontWeight: 700, color: 'var(--primary-800)' }}>
                                 📖 {cite.book}
                               </span>
-                              <span style={{ background: 'var(--secondary-100)', color: 'var(--secondary-900)', padding: '2px 8px', borderRadius: 'var(--radius-full)', fontSize: '0.75rem', fontWeight: 600 }}>
+                              <span
+                                style={{
+                                  background: 'var(--secondary-100)',
+                                  color: 'var(--secondary-900)',
+                                  padding: '2px 8px',
+                                  borderRadius: 'var(--radius-full)',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 600,
+                                }}
+                              >
                                 {t.page} {cite.page}
                               </span>
                             </div>
-                            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.8rem', lineHeight: 1.5, fontStyle: 'italic' }}>
+                            <p
+                              style={{
+                                margin: 0,
+                                color: 'var(--text-muted)',
+                                fontSize: '0.8rem',
+                                lineHeight: 1.5,
+                                fontStyle: 'italic',
+                              }}
+                            >
                               "{cite.excerpt}"
                             </p>
                           </div>
@@ -942,52 +878,28 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                   </div>
                 )}
 
-                {/* Live Web Agronomy Citations Fallback */}
-                {!isUser && msg.webSources && msg.webSources.length > 0 && (
-                  <div style={{ marginTop: '12px', padding: '10px 12px', background: '#eff6ff', borderRadius: '10px', border: '1px solid #bfdbfe' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#1e40af', marginBottom: '6px' }}>
-                      <Globe size={14} />
-                      <span>
-                        {language === 'kn' ? 'ಜಾಗತಿಕ ಕೃಷಿ ಸಂಶೋಧನಾ ಮಾಹಿತಿ (DuckDuckGo & Extension Agronomy)' :
-                         language === 'hi' ? 'वैश्विक कृषि वेब अनुसंधान (DuckDuckGo & Extension Agronomy)' :
-                         language === 'te' ? 'గ్లోబల్ అగ్రికల్చర్ వెబ్ సమాచారం (DuckDuckGo & Extension Agronomy)' :
-                         'Live Global Agronomy Web Citations'}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      {msg.webSources.map((ws: any, wsIdx: number) => (
-                        <a
-                          key={wsIdx}
-                          href={ws.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            fontSize: '0.76rem',
-                            color: '#2563eb',
-                            textDecoration: 'none',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px'
-                          }}
-                        >
-                          <span>• {ws.title || ws.url}</span>
-                          <ExternalLink size={10} />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
                 {/* Verified Agro Products & Purchase Links */}
                 {!isUser && msg.recommendedProducts && msg.recommendedProducts.length > 0 && (
                   <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 700, color: 'var(--primary-900)' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontSize: '0.82rem',
+                        fontWeight: 700,
+                        color: 'var(--primary-900)',
+                      }}
+                    >
                       <ShoppingCart size={15} color="var(--primary-700)" />
                       <span>
-                        {language === 'kn' ? 'ಶಿಫಾರಸು ಮಾಡಿದ ಔಷಧಿಗಳು & ಆನ್‌ಲೈನ್ ಲಿಂಕ್‌ಗಳು' :
-                         language === 'hi' ? 'अनुशंसित उत्पाद व ऑनलाइन स्टोर लिंक' :
-                         language === 'te' ? 'సిఫార్సు చేయబడిన మందులు మరియు కొనుగోలు లింకులు' :
-                         'Verified Agro Inputs & Direct Online Stores'}
+                        {language === 'kn'
+                          ? 'ಶಿಫಾರಸು ಮಾಡಿದ ಔಷಧಿಗಳು & ಆನ್‌ಲೈನ್ ಲಿಂಕ್‌ಗಳು'
+                          : language === 'hi'
+                            ? 'अनुशंसित उत्पाद व ऑनलाइन स्टोर लिंक'
+                            : language === 'te'
+                              ? 'సిఫార్సు చేయబడిన మందులు మరియు కొనుగోలు లింకులు'
+                              : 'Verified Agro Inputs & Direct Online Stores'}
                       </span>
                     </div>
 
@@ -999,55 +911,24 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                           borderRadius: '10px',
                           padding: '12px',
                           border: '1px solid #e2e8f0',
-                          boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
+                          boxShadow: '0 1px 4px rgba(0,0,0,0.04)',
                         }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'flex-start',
+                            gap: '8px',
+                          }}
+                        >
                           <span style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f172a' }}>
                             {prod.name}
                           </span>
-                          {prod.approx_price && (
-                            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#16a34a', background: '#f0fdf4', padding: '2px 8px', borderRadius: '6px' }}>
-                              {prod.approx_price}
-                            </span>
-                          )}
                         </div>
-
-                        {prod.dosage && (
-                          <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: '4px' }}>
-                            <strong>{language === 'kn' ? 'ಪ್ರಮಾಣ: ' : language === 'hi' ? 'मात्रा: ' : language === 'te' ? 'మోతాదు: ' : 'Dosage: '}</strong>
-                            {prod.dosage}
-                          </div>
-                        )}
-
-                        {prod.store_links && prod.store_links.length > 0 && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
-                            {prod.store_links.map((link: any, lIdx: number) => (
-                              <a
-                                key={lIdx}
-                                href={link.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  padding: '4px 8px',
-                                  borderRadius: '5px',
-                                  fontSize: '0.74rem',
-                                  fontWeight: 600,
-                                  textDecoration: 'none',
-                                  background: link.is_official_govt ? '#fef3c7' : '#f1f5f9',
-                                  color: link.is_official_govt ? '#92400e' : '#334155',
-                                  border: link.is_official_govt ? '1px solid #fde68a' : '1px solid #cbd5e1'
-                                }}
-                              >
-                                <span>{link.badge_label || link.store_name}</span>
-                                <ExternalLink size={10} />
-                              </a>
-                            ))}
-                          </div>
-                        )}
+                        <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: '4px' }}>
+                          {prod.description}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1055,10 +936,18 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
 
                 {/* Assistant Footer Actions (TTS + Copy) */}
                 {!isUser && (
-                  <div style={{ marginTop: '12px', paddingTop: '8px', borderTop: '1px solid rgba(0,0,0,0.05)', display: 'flex', gap: '8px' }}>
+                  <div
+                    style={{
+                      marginTop: '12px',
+                      paddingTop: '8px',
+                      borderTop: '1px solid rgba(0,0,0,0.05)',
+                      display: 'flex',
+                      gap: '8px',
+                    }}
+                  >
                     <button
                       type="button"
-                      onClick={() => handleSpeak(msg.id, msg.content)}
+                      onClick={() => handleSpeak(msg.id, msg.content, msg.language || language)}
                       style={{
                         padding: '6px 12px',
                         borderRadius: 'var(--radius-full)',
@@ -1071,7 +960,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                         gap: '6px',
                         fontSize: '0.8rem',
                         fontWeight: 500,
-                        minHeight: '36px'
+                        minHeight: '36px',
                       }}
                       title={isSpeaking ? t.stopListening : t.listen}
                     >
@@ -1094,7 +983,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                         gap: '6px',
                         fontSize: '0.8rem',
                         fontWeight: 500,
-                        minHeight: '36px'
+                        minHeight: '36px',
                       }}
                     >
                       {copiedId === msg.id ? <Check size={15} /> : <Copy size={15} />}
@@ -1104,7 +993,9 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                 )}
               </div>
 
-              <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px', padding: '0 4px' }}>
+              <span
+                style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px', padding: '0 4px' }}
+              >
                 {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </span>
             </div>
@@ -1113,17 +1004,19 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
 
         {/* Loading Bubble */}
         {loading && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', maxWidth: '88%' }}>
-            <div 
-              style={{ 
-                padding: '16px 20px', 
-                borderRadius: '20px 20px 20px 4px', 
-                background: 'white', 
+          <div
+            style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', maxWidth: '88%' }}
+          >
+            <div
+              style={{
+                padding: '16px 20px',
+                borderRadius: '20px 20px 20px 4px',
+                background: 'white',
                 boxShadow: 'var(--shadow-sm)',
                 border: '1px solid var(--border-color)',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '12px'
+                gap: '12px',
               }}
             >
               <div className="spinner" style={{ width: '20px', height: '20px', borderWidth: '2px' }} />
@@ -1139,7 +1032,9 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
 
       {/* Suggested Quick Questions & Quick Actions */}
       {messages.length < 5 && (
-        <div style={{ margin: '8px 0', display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
+        <div
+          style={{ margin: '8px 0', display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}
+        >
           {setCurrentTab && (
             <button
               type="button"
@@ -1158,12 +1053,18 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                 alignItems: 'center',
                 gap: '6px',
                 boxShadow: 'var(--shadow-sm)',
-                transition: 'var(--transition-fast)'
+                transition: 'var(--transition-fast)',
               }}
             >
               <Layers size={14} color="#16a34a" />
               <span>
-                {language === 'kn' ? '🏜️ ಖಾಲಿ ಜಮೀನು ಪ್ಲಾನರ್' : language === 'hi' ? '🏜️ खाली जमीन प्लानर' : language === 'te' ? '🏜️ ఖాళీ భూమి ప్లానర్' : '🏜️ Smart Land Visualizer'}
+                {language === 'kn'
+                  ? '🏜️ ಖಾಲಿ ಜಮೀನು ಪ್ಲಾನರ್'
+                  : language === 'hi'
+                    ? '🏜️ खाली जमीन प्लानर'
+                    : language === 'te'
+                      ? '🏜️ ఖాళీ భూమి ప్లానర్'
+                      : '🏜️ Smart Land Visualizer'}
               </span>
             </button>
           )}
@@ -1187,7 +1088,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                 alignItems: 'center',
                 gap: '6px',
                 boxShadow: 'var(--shadow-sm)',
-                transition: 'var(--transition-fast)'
+                transition: 'var(--transition-fast)',
               }}
             >
               <HelpCircle size={14} />
@@ -1198,17 +1099,26 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
       )}
 
       {/* Bottom Input Form */}
-      <form 
+      {voiceNotice && (
+        <div role="status" className="voice-notice">
+          <span>{voiceNotice}</span>
+          <button type="button" aria-label="close" onClick={() => setVoiceNotice(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      <form
         onSubmit={handleFormSubmit}
-        style={{ 
-          display: 'flex', 
-          gap: '10px', 
-          marginTop: '10px', 
-          padding: '8px', 
-          background: 'white', 
+        style={{
+          display: 'flex',
+          gap: '10px',
+          marginTop: '10px',
+          padding: '8px',
+          background: 'white',
           borderRadius: '16px',
           boxShadow: 'var(--shadow-md)',
-          border: '1px solid var(--border-color)'
+          border: '1px solid var(--border-color)',
         }}
       >
         <input
@@ -1216,7 +1126,13 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={isRecording ? (language === 'kn' ? '🎙️ ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದೆ... ಮಾತನಾಡಿ...' : '🎙️ Listening... Speak now...') : t.chatPlaceholder}
+          placeholder={
+            isRecording
+              ? language === 'kn'
+                ? '🎙️ ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದೆ... ಮಾತನಾಡಿ...'
+                : '🎙️ Listening... Speak now...'
+              : t.chatPlaceholder
+          }
           disabled={loading}
           style={{
             flex: 1,
@@ -1226,7 +1142,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
             fontSize: '1rem',
             background: isRecording ? '#ecfdf5' : 'transparent',
             borderRadius: '10px',
-            transition: 'all 0.2s ease'
+            transition: 'all 0.2s ease',
           }}
         />
 
@@ -1236,7 +1152,15 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
           onClick={handleAttachPhoto}
           disabled={loading || isRecording || audioProcessing}
           id="chat-attach-photo-btn"
-          title={language === 'kn' ? 'ಎಲೆಯ ಫೋಟೋ ಕಳುಹಿಸಿ' : language === 'hi' ? 'पत्ती की तस्वीर भेजें' : language === 'te' ? 'ఆకు ఫోటో పంపండి' : 'Upload leaf photo to diagnose disease'}
+          title={
+            language === 'kn'
+              ? 'ಎಲೆಯ ಫೋಟೋ ಕಳುಹಿಸಿ'
+              : language === 'hi'
+                ? 'पत्ती की तस्वीर भेजें'
+                : language === 'te'
+                  ? 'ఆకు ఫోటో పంపండి'
+                  : 'Upload leaf photo to diagnose disease'
+          }
           style={{
             background: 'var(--primary-50)',
             color: 'var(--primary-700)',
@@ -1248,7 +1172,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
             justifyContent: 'center',
             gap: '6px',
             cursor: loading || isRecording || audioProcessing ? 'not-allowed' : 'pointer',
-            transition: 'var(--transition-fast)'
+            transition: 'var(--transition-fast)',
           }}
         >
           <Camera size={20} />
@@ -1262,13 +1186,19 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
           type="button"
           onClick={() => {
             if (isRecording) {
-              stopSpeechRecognition();
+              stopRecording();
             } else {
-              startSpeechRecognition(false);
+              startRecording(false);
             }
           }}
           disabled={loading || audioProcessing}
-          title={isRecording ? t.stopListening : (language === 'kn' ? 'ಸಿರಿ ಧ್ವನಿ ಸಹಾಯಕ (ಮಾತನಾಡಿ)' : 'Voice Assistant (Speak)')}
+          title={
+            isRecording
+              ? t.stopListening
+              : language === 'kn'
+                ? 'ಸಿರಿ ಧ್ವನಿ ಸಹಾಯಕ (ಮಾತನಾಡಿ)'
+                : 'Voice Assistant (Speak)'
+          }
           style={{
             background: isRecording ? '#dc2626' : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
             color: 'white',
@@ -1280,7 +1210,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
             justifyContent: 'center',
             cursor: loading || audioProcessing ? 'not-allowed' : 'pointer',
             boxShadow: isRecording ? '0 0 12px rgba(220, 38, 38, 0.6)' : '0 2px 8px rgba(16, 185, 129, 0.3)',
-            transition: 'all 0.2s ease'
+            transition: 'all 0.2s ease',
           }}
         >
           {isRecording ? <MicOff size={20} /> : <Mic size={20} />}
@@ -1297,11 +1227,20 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '6px'
+            gap: '6px',
           }}
         >
           {loading || audioProcessing ? (
-            <div className="spinner" style={{ width: '18px', height: '18px', borderWidth: '2px', borderColor: 'white', borderTopColor: 'transparent' }} />
+            <div
+              className="spinner"
+              style={{
+                width: '18px',
+                height: '18px',
+                borderWidth: '2px',
+                borderColor: 'white',
+                borderTopColor: 'transparent',
+              }}
+            />
           ) : (
             <>
               <Send size={18} />

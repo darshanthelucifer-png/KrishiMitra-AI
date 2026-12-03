@@ -8,20 +8,17 @@ Provides:
 """
 
 import hashlib
-import os
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
-import httpx
-
+from app.ai import hf_client
 from app.core.config import settings
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
 # Agricultural domain spelling correction dictionary (Kannada, English, Hindi, Telugu)
-ASR_DICTIONARY_RULES: Dict[str, Dict[str, str]] = {
+ASR_DICTIONARY_RULES: dict[str, dict[str, str]] = {
     "kn": {
         "ಟೊಮೆಟೊ": "ಟೊಮೇಟೊ",
         "ಟೊಮಾಟೊ": "ಟೊಮೇಟೊ",
@@ -80,7 +77,7 @@ ON_SCREEN_NOTICES = {
 }
 
 
-def normalize_asr_spelling(text: str, language: str = "kn") -> Tuple[str, bool]:
+def normalize_asr_spelling(text: str, language: str = "kn") -> tuple[str, bool]:
     """
     Normalizes phonetic and ASR transcription misrecognitions in agricultural queries.
     Uses fast domain dictionary rules, strictly preserving facts.
@@ -115,7 +112,7 @@ def normalize_asr_spelling(text: str, language: str = "kn") -> Tuple[str, bool]:
 async def normalize_asr_spelling_with_llm(
     text: str,
     language: str = "kn",
-) -> Tuple[str, bool]:
+) -> tuple[str, bool]:
     """
     Lightweight spelling cleanup using HF LLM strictly for orthographic/spelling normalization.
     Guarded with strict output length and safety checks to never hallucinate or add facts.
@@ -142,43 +139,30 @@ async def normalize_asr_spelling_with_llm(
     )
 
     try:
-        endpoint = f"https://api-inference.huggingface.co/models/{settings.hf_model}"
-        headers = {
-            "Authorization": f"Bearer {settings.hf_token}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "inputs": prompt,
-            "parameters": {
-                "max_new_tokens": max(30, int(len(cleaned_rule.split()) * 2)),
-                "temperature": 0.05,
-                "return_full_text": False,
-            },
-        }
-
-        async with httpx.AsyncClient(timeout=4.0) as client:
-            resp = await client.post(endpoint, json=payload, headers=headers)
-            if resp.status_code == 200:
-                data = resp.json()
-                if isinstance(data, list) and len(data) > 0:
-                    generated = data[0].get("generated_text", "").strip()
-                    # Strip any prefix like "Corrected:"
-                    generated = re.sub(r"^(Corrected:\s*|\"|\')", "", generated).strip().strip("\"'")
-                    first_line = generated.split("\n")[0].strip()
-
-                    # Guardrail: check length deviation (< 35% difference) and avoid conversational phrases
-                    word_ratio = len(first_line.split()) / max(1, len(cleaned_rule.split()))
-                    has_filler = any(f in first_line.lower() for f in ["here is", "sure", "i have", "corrected sentence", "note:"])
-
-                    if 0.65 <= word_ratio <= 1.35 and not has_filler and len(first_line) > 0:
-                        return first_line, True
+        generated = await hf_client.chat(
+            settings.hf_model,
+            [{"role": "user", "content": prompt}],
+            max_tokens=max(30, int(len(cleaned_rule.split()) * 2)),
+            temperature=0.05,
+            timeout=6.0,
+        )
+        if generated:
+            generated = re.sub(r"^(Corrected:\s*|\"|')", "", generated).strip().strip("\"'")
+            first_line = generated.split("\n")[0].strip()
+            # Guardrail: similar length and no conversational filler
+            word_ratio = len(first_line.split()) / max(1, len(cleaned_rule.split()))
+            has_filler = any(
+                f in first_line.lower() for f in ["here is", "sure", "i have", "corrected sentence", "note:"]
+            )
+            if 0.65 <= word_ratio <= 1.35 and not has_filler and first_line:
+                return first_line, True
     except Exception as exc:
         logger.debug(f"LLM spelling normalizer skipped/timed out: {exc}")
 
     return cleaned_rule, was_modified
 
 
-def extract_spoken_summary(text: str, max_words: Optional[int] = None, language: str = "kn") -> str:
+def extract_spoken_summary(text: str, max_words: int | None = None, language: str = "kn") -> str:
     """
     Extracts a concise spoken summary (under ~35-40 seconds) from a detailed RAG response.
     Full detailed text remains on screen for visual reference.
@@ -198,7 +182,7 @@ def extract_spoken_summary(text: str, max_words: Optional[int] = None, language:
 
     # Split into sentences along Indic and Western sentence terminators
     sentences = re.split(r"(?<=[।॥?!.\n])\s+", clean)
-    spoken_sentences: List[str] = []
+    spoken_sentences: list[str] = []
     current_count = 0
 
     for sent in sentences:
@@ -223,11 +207,11 @@ def extract_spoken_summary(text: str, max_words: Optional[int] = None, language:
 
 def get_audio_cache_key(text: str, caption: str, language: str) -> str:
     """Computes a deterministic content-addressable SHA256 hash for audio synthesis caching."""
-    raw = f"{language.strip()}::{caption.strip()}::{text.strip()}".encode("utf-8")
+    raw = f"{language.strip()}::{caption.strip()}::{text.strip()}".encode()
     return hashlib.sha256(raw).hexdigest()
 
 
-def get_cached_audio(cache_key: str) -> Optional[bytes]:
+def get_cached_audio(cache_key: str) -> bytes | None:
     """Retrieves cached WAV audio bytes from local disk if available."""
     cache_dir = Path(settings.audio_cache_dir)
     file_path = cache_dir / f"{cache_key}.wav"

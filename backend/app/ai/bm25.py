@@ -6,7 +6,7 @@ crop varieties (e.g. GPU-28, SRI, Koleroga), and exact Kannada phrases.
 
 import math
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 class BM25Retriever:
@@ -18,15 +18,15 @@ class BM25Retriever:
     def __init__(self, k1: float = 1.5, b: float = 0.75):
         self.k1 = k1
         self.b = b
-        self.documents: List[Dict[str, Any]] = []
-        self.doc_lengths: List[int] = []
+        self.documents: list[dict[str, Any]] = []
+        self.doc_lengths: list[int] = []
         self.avg_doc_len: float = 0.0
-        self.doc_freqs: Dict[str, int] = {}
+        self.doc_freqs: dict[str, int] = {}
         self.total_docs: int = 0
-        self.term_freqs: List[Dict[str, int]] = []
+        self.term_freqs: list[dict[str, int]] = []
 
     @staticmethod
-    def tokenize(text: str) -> List[str]:
+    def tokenize(text: str) -> list[str]:
         """
         Tokenizes text into words and sub-words:
         - Normalizes Unicode
@@ -41,7 +41,7 @@ class BM25Retriever:
         tokens = [tok for tok in cleaned.split() if len(tok) > 1]
         return tokens
 
-    def index_documents(self, docs: List[Dict[str, Any]]) -> None:
+    def index_documents(self, docs: list[dict[str, Any]]) -> None:
         """
         Indexes a list of document dicts: [{"id": ..., "text": ..., "book": ..., "page": ...}]
         """
@@ -59,7 +59,7 @@ class BM25Retriever:
             self.doc_lengths.append(doc_len)
             total_length += doc_len
 
-            tf: Dict[str, int] = {}
+            tf: dict[str, int] = {}
             for token in tokens:
                 tf[token] = tf.get(token, 0) + 1
             self.term_freqs.append(tf)
@@ -74,7 +74,7 @@ class BM25Retriever:
         df = self.doc_freqs.get(term, 0)
         return math.log(1.0 + (self.total_docs - df + 0.5) / (df + 0.5))
 
-    def search(self, query: str, top_k: int = 20) -> List[Dict[str, Any]]:
+    def search(self, query: str, top_k: int = 20) -> list[dict[str, Any]]:
         """
         Scores all indexed documents against query using BM25Okapi.
         Returns top_k matches sorted by score descending.
@@ -86,7 +86,7 @@ class BM25Retriever:
         if not query_tokens:
             return []
 
-        scores: List[float] = [0.0] * self.total_docs
+        scores: list[float] = [0.0] * self.total_docs
 
         for token in query_tokens:
             if token not in self.doc_freqs:

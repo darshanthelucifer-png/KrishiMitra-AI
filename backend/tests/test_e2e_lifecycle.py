@@ -5,11 +5,13 @@ Auth ➔ Farmer Profile ➔ Weather ➔ LangGraph Advisory ➔ Chat RAG ➔ Dise
 """
 
 import io
+
 import pytest
+from audio_fixtures import sine_wav
 from fastapi.testclient import TestClient
-from app.services.voice_service import generate_fallback_pcm_wav
 
 
+@pytest.mark.requires_kb
 def test_full_farmer_ai_lifecycle_e2e(client: TestClient):
     """
     Simulates a farmer's real-world complete end-to-end journey in the platform:
@@ -65,25 +67,15 @@ def test_full_farmer_ai_lifecycle_e2e(client: TestClient):
     # -------------------------------------------------------------
     # 3. Hyperlocal Weather & Adverse Alerts
     # -------------------------------------------------------------
-    weather_resp = client.get(f"/api/v1/weather?lat={farmer_payload['latitude']}&lon={farmer_payload['longitude']}")
+    weather_resp = client.get(
+        f"/api/v1/weather?lat={farmer_payload['latitude']}&lon={farmer_payload['longitude']}"
+    )
     assert weather_resp.status_code == 200
     weather_data = weather_resp.json()
     assert "current" in weather_data
     assert "temperature" in weather_data["current"]
     assert "daily" in weather_data
     assert "adverse_warning" in weather_data
-
-    # -------------------------------------------------------------
-    # 4. Autonomous Multi-Tool Advisory (LangGraph)
-    # -------------------------------------------------------------
-    recom_resp = client.get(f"/api/v1/recommendations/farmer/{farmer_id}", headers=auth_headers)
-    assert recom_resp.status_code == 200
-    recom_data = recom_resp.json()
-    assert "actions" in recom_data
-    assert len(recom_data["actions"]) > 0
-    assert "agent_steps" in recom_data
-    assert any("weather_node" in step for step in recom_data["agent_steps"])
-    assert any("agronomy_node" in step for step in recom_data["agent_steps"])
 
     # -------------------------------------------------------------
     # 5. Grounded RAG Chat with Verified Citations
@@ -105,7 +97,10 @@ def test_full_farmer_ai_lifecycle_e2e(client: TestClient):
     # -------------------------------------------------------------
     # 6. Vision Crop Disease Diagnosis
     # -------------------------------------------------------------
-    dummy_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xff\xdb\x00C\x00\x08" + b"ragi_blast_leaf_data"
+    dummy_jpg = (
+        b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xff\xdb\x00C\x00\x08"
+        + b"ragi_blast_leaf_data"
+    )
     files = {"file": ("ragi_leaf.jpg", io.BytesIO(dummy_jpg), "image/jpeg")}
     disease_resp = client.post("/api/v1/disease?language=kn", files=files)
     assert disease_resp.status_code == 200
@@ -131,7 +126,7 @@ def test_full_farmer_ai_lifecycle_e2e(client: TestClient):
     # -------------------------------------------------------------
     # 8. Hands-Free Voice Round-Trip Query
     # -------------------------------------------------------------
-    wav_bytes = generate_fallback_pcm_wav(frequency_hz=440.0, duration_seconds=0.3)
+    wav_bytes = sine_wav(frequency_hz=440.0, duration_seconds=0.3)
     voice_files = {"file": ("question.wav", io.BytesIO(wav_bytes), "audio/wav")}
     voice_resp = client.post("/api/v1/voice/query", files=voice_files, data={"language": "kn"})
     assert voice_resp.status_code == 200

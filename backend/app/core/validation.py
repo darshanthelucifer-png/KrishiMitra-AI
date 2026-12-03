@@ -4,7 +4,7 @@ Enforces file size constraints, MIME type checks, and binary magic-byte verifica
 to prevent malicious file execution or spoofed file uploads.
 """
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, UploadFile, status
 
 MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_AUDIO_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB
@@ -104,7 +104,9 @@ def validate_audio_upload(
     is_wav = content.startswith(b"RIFF") and len(content) >= 12 and content[8:12] == b"WAVE"
     is_ogg = content.startswith(b"OggS")
     is_webm = content.startswith(b"\x1a\x45\xdf\xa3")
-    is_mp3 = content.startswith(b"ID3") or (len(content) >= 2 and content[0] == 0xFF and (content[1] & 0xE0) == 0xE0)
+    is_mp3 = content.startswith(b"ID3") or (
+        len(content) >= 2 and content[0] == 0xFF and (content[1] & 0xE0) == 0xE0
+    )
     is_m4a = len(content) >= 8 and content[4:8] == b"ftyp"
 
     if not (is_wav or is_ogg or is_webm or is_mp3 or is_m4a):
@@ -114,3 +116,17 @@ def validate_audio_upload(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Corrupted or invalid audio binary: file content does not match valid WAV, MP3, OGG, or WebM headers.",
             )
+
+
+async def read_upload(file: UploadFile, max_size: int) -> bytes:
+    """Reads an upload in 1 MB chunks and stops as soon as it exceeds `max_size` (413)."""
+    chunks, total = [], 0
+    while chunk := await file.read(1024 * 1024):
+        total += len(chunk)
+        if total > max_size:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"File exceeds the {max_size // (1024 * 1024)} MB limit.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)

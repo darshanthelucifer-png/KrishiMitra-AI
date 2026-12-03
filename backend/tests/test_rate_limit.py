@@ -5,6 +5,7 @@ and structured HTTP 429 Too Many Requests responses.
 """
 
 from unittest.mock import MagicMock
+
 from fastapi import Request
 from fastapi.testclient import TestClient
 
@@ -18,7 +19,7 @@ def test_security_headers_middleware(client: TestClient):
     assert response.status_code == 200
     assert response.headers.get("X-Content-Type-Options") == "nosniff"
     assert response.headers.get("X-Frame-Options") == "DENY"
-    assert "1" in response.headers.get("X-XSS-Protection", "")
+    assert response.headers.get("Referrer-Policy") == "no-referrer"
 
 
 def test_client_ip_extraction_forwarded_for():
@@ -58,6 +59,7 @@ def test_rate_limit_exceeded_structured_json_response():
     Verifies that exceeding an endpoint rate limit returns structured JSON
     with error code, human-readable guidance, and standard Retry-After header.
     """
+
     # Create an ephemeral test endpoint with a strict 2/minute quota
     @app.get("/api/v1/test-rate-limit-quota")
     @limiter.limit("2/minute")

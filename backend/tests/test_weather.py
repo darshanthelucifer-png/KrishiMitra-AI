@@ -3,12 +3,12 @@ Phase 5 Unit Tests: Multilingual Weather Advisories, Agronomic Rules Engine & Vo
 """
 
 from unittest.mock import AsyncMock, patch
+
 from fastapi import status
 from fastapi.testclient import TestClient
 
 from app.schemas.weather import AdverseWarning, WeatherCurrent, WeatherDaily, WeatherResponse
 from app.services.weather_service import WeatherService
-
 
 MOCK_WEATHER_RESPONSE_KN = WeatherResponse(
     latitude=15.3647,
@@ -39,15 +39,17 @@ MOCK_WEATHER_RESPONSE_KN = WeatherResponse(
         title="ಭಾರೀ ಮಳೆ ಮುನ್ಸೂಚನೆ — ಸಿಂಪಡಣೆ ಮುಂದೂಡಿ",
         description="ಮುಂದಿನ 48 ಗಂಟೆಗಳಲ್ಲಿ ಶೇ. 85 ಮಳೆಯಾಗುವ ಸಂಭವವಿದ್ದು, ಹೊಲದಲ್ಲಿ ನೀರು ನಿಲ್ಲುವ ಸಾಧ್ಯತೆಯಿದೆ.",
         recommendations=["ಕೀಟನಾಶಕ, ಶಿಲೀಂಧ್ರನಾಶಕ ಅಥವಾ ರಸಗೊಬ್ಬರ ಸಿಂಪಡಣೆಯನ್ನು ಮುಂದೂಡಿ."],
-        spoken_advisory="ಮುಂದಿನ 48 ಗಂಟೆಗಳಲ್ಲಿ ಶೇ. 85 ಮಳೆಯಾಗಲಿದೆ. ಕೀಟನಾಶಕ ಸಿಂಪಡಣೆ ಮುಂದೂಡಿ ಹಾಗೂ ಹೊಲದ ಚರಂಡಿಗಳನ್ನು ಸ್ವಚ್ಛವಾಗಿಡಿ."
+        spoken_advisory="ಮುಂದಿನ 48 ಗಂಟೆಗಳಲ್ಲಿ ಶೇ. 85 ಮಳೆಯಾಗಲಿದೆ. ಕೀಟನಾಶಕ ಸಿಂಪಡಣೆ ಮುಂದೂಡಿ ಹಾಗೂ ಹೊಲದ ಚರಂಡಿಗಳನ್ನು ಸ್ವಚ್ಛವಾಗಿಡಿ.",
     ),
     language="kn",
-    crop_name="ragi"
+    crop_name="ragi",
 )
 
 
 def test_get_weather_multilingual_success(client: TestClient):
-    with patch("app.services.weather_service.WeatherService.get_forecast", new_callable=AsyncMock) as mock_forecast:
+    with patch(
+        "app.services.weather_service.WeatherService.get_forecast", new_callable=AsyncMock
+    ) as mock_forecast:
         mock_forecast.return_value = MOCK_WEATHER_RESPONSE_KN
 
         response = client.get("/api/v1/weather?lat=15.3647&lon=75.1240&lang=kn&crop=ragi")
@@ -146,7 +148,15 @@ def test_rule_4_fungal_disease_risk_english():
 def test_rule_5_dry_spell_warning_kannada():
     """Rule 5: >5 days with <=20% rain prob triggers dry_spell in Kannada."""
     dry_daily = {
-        "time": ["2026-09-20", "2026-09-21", "2026-09-22", "2026-09-23", "2026-09-24", "2026-09-25", "2026-09-26"],
+        "time": [
+            "2026-09-20",
+            "2026-09-21",
+            "2026-09-22",
+            "2026-09-23",
+            "2026-09-24",
+            "2026-09-25",
+            "2026-09-26",
+        ],
         "precipitation_sum": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         "precipitation_probability_max": [5, 10, 0, 5, 10, 15, 10],
         "temperature_2m_max": [30.0, 31.0, 30.5, 31.0, 32.0, 31.0, 31.0],
@@ -163,16 +173,24 @@ def test_rule_5_dry_spell_warning_kannada():
     assert len(alert.spoken_advisory.split()) <= 30
 
 
-def test_weather_voice_advisory_streaming_endpoint(client: TestClient):
-    """Verifies that /weather/voice-advisory streams valid WAV audio via Phase 2 TTS."""
-    with patch("app.services.weather_service.WeatherService.get_forecast", new_callable=AsyncMock) as mock_forecast:
-        mock_forecast.return_value = MOCK_WEATHER_RESPONSE_KN
+def _daily(mm_tomorrow, prob_tomorrow):
+    return {
+        "time": ["2026-12-03", "2026-12-04"],
+        "precipitation_sum": [0.0, mm_tomorrow],
+        "precipitation_probability_max": [10, prob_tomorrow],
+    }
 
-        response = client.get("/api/v1/weather/voice-advisory?lat=15.3647&lon=75.1240&lang=kn")
-        assert response.status_code == status.HTTP_200_OK
-        assert response.headers["content-type"] == "audio/wav"
-        # Validate non-empty WAV header
-        content = response.content
-        assert len(content) > 44
-        assert content[:4] == b"RIFF"
-        assert content[8:12] == b"WAVE"
+
+def test_rain_tomorrow_alert_numbers_match_forecast():
+    alert = WeatherService.rain_tomorrow(_daily(42.37, 90), "en")
+    assert alert is not None
+    assert alert.date == "2026-12-04" and alert.precipitation_mm == 42.4 and alert.probability == 90
+    assert "42.4 mm" in alert.message and "90%" in alert.message
+    kn = WeatherService.rain_tomorrow(_daily(42.37, 90), "kn")
+    assert "42.4" in kn.message and "2026-12-04" in kn.message
+
+
+def test_rain_tomorrow_no_alert_for_light_rain_or_missing_data():
+    assert WeatherService.rain_tomorrow(_daily(1.0, 20), "en") is None
+    assert WeatherService.rain_tomorrow(_daily(None, 95), "en") is None
+    assert WeatherService.rain_tomorrow({"time": ["2026-12-03"]}, "en") is None
