@@ -5,11 +5,8 @@ Free, zero-key REST API provided by ISRIC World Soil Information.
 Includes robust timeout handling and agro-ecological zone fallbacks.
 """
 
-import math
-from typing import Optional
 import httpx
 
-from app.core.config import settings
 from app.core.logging import get_logger
 from app.schemas.land import SoilGridsData
 

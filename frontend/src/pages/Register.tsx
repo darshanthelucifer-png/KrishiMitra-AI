@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { UserPlus, AlertCircle } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { translations } from '../utils/translations';
+import { friendlyError } from '../utils/errors';
 
 interface RegisterProps {
   setCurrentTab: (tab: string) => void;
@@ -39,7 +40,7 @@ export const Register: React.FC<RegisterProps> = ({ setCurrentTab }) => {
       await register(phone, password);
       setCurrentTab('profile');
     } catch (err: any) {
-      setError(err.message || 'Failed to register account.');
+      setError(friendlyError(err, language, true));
     } finally {
       setLoading(false);
     }

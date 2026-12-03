@@ -7,7 +7,6 @@ class FarmerCreate(BaseModel):
     language: str = Field(default="kn", max_length=20)
     latitude: float | None = None
     longitude: float | None = None
-    owner_id: int | None = None
 
 
 class FarmerUpdate(BaseModel):

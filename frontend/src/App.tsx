@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AuthProvider } from './hooks/useAuth';
+import { AuthProvider, useAuth } from './hooks/useAuth';
 import { Navbar } from './components/Navbar';
 import { BottomNav } from './components/BottomNav';
 import { Home } from './pages/Home';
@@ -13,6 +13,22 @@ import { LandVisualizer } from './pages/LandVisualizer';
 
 const MainLayout: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<string>('home');
+  const { isAuthenticated, isLoading } = useAuth();
+
+  // Every feature calls a protected API, so signed-out users only see login/register.
+  if (!isLoading && !isAuthenticated) {
+    return (
+      <div className="app-container">
+        <main style={{ flex: 1, paddingTop: '12px' }}>
+          {currentTab === 'register' ? (
+            <Register setCurrentTab={setCurrentTab} />
+          ) : (
+            <Login setCurrentTab={setCurrentTab} />
+          )}
+        </main>
+      </div>
+    );
+  }
 
   const renderContent = () => {
     switch (currentTab) {
@@ -40,9 +56,7 @@ const MainLayout: React.FC = () => {
   return (
     <div className="app-container">
       <Navbar currentTab={currentTab} setCurrentTab={setCurrentTab} />
-      <main style={{ flex: 1, paddingTop: '12px' }}>
-        {renderContent()}
-      </main>
+      <main style={{ flex: 1, paddingTop: '12px' }}>{renderContent()}</main>
       <BottomNav currentTab={currentTab} setCurrentTab={setCurrentTab} />
     </div>
   );

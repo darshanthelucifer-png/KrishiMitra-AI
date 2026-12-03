@@ -66,8 +66,8 @@ def test_get_current_user_me_success(client: TestClient, test_user: dict):
     assert "id" in data
 
 
-def test_get_current_user_me_unauthorized_missing_token(client: TestClient):
-    response = client.get("/api/v1/auth/me")
+def test_get_current_user_me_unauthorized_missing_token(anon_client: TestClient):
+    response = anon_client.get("/api/v1/auth/me")
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
 

@@ -4,9 +4,28 @@ import os
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 from app.core.config import get_settings
+
 get_settings.cache_clear()
 
+import importlib.util
+
 import pytest
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "requires_kb: needs chromadb and an ingested knowledge base")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip knowledge-base tests when chromadb is not installed (they cannot pass without it)."""
+    if importlib.util.find_spec("chromadb") is not None:
+        return
+    skip = pytest.mark.skip(reason="chromadb not installed: knowledge base unavailable")
+    for item in items:
+        if "requires_kb" in item.keywords:
+            item.add_marker(skip)
+
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -51,19 +70,33 @@ def db_session():
     connection.close()
 
 
-@pytest.fixture
-def client(db_session: Session):
-    """FastAPI TestClient with overridden DB dependency pointing to the isolated test session."""
-
+def _override_db(db_session: Session):
     def override_get_db():
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_db_session] = override_get_db
 
+
+@pytest.fixture
+def anon_client(db_session: Session):
+    """TestClient with no credentials (for 401 / public-route tests)."""
+    _override_db(db_session)
     with TestClient(app) as test_client:
         yield test_client
+    app.dependency_overrides.clear()
 
+
+@pytest.fixture
+def client(db_session: Session):
+    """TestClient authenticated as a seeded default user (protected routes need a JWT)."""
+    _override_db(db_session)
+    user = User(phone="9000000001", hashed_password=hash_password("defaultpass123"))
+    db_session.add(user)
+    db_session.commit()
+    token = create_access_token(subject=str(user.id))
+    with TestClient(app, headers={"Authorization": f"Bearer {token}"}) as test_client:
+        yield test_client
     app.dependency_overrides.clear()
 
 

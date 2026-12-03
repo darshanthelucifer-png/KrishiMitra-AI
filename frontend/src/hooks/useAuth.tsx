@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import { authService } from '../services/authService';
+import { api, SESSION_EXPIRED_EVENT } from '../services/api';
 import type { User, Language, AuthContextType } from '../types';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -14,9 +15,23 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return (localStorage.getItem(LANGUAGE_STORAGE_KEY) as Language) || 'kn';
   });
 
-  const setLanguage = (lang: Language) => {
+  const rememberLanguage = (lang: Language) => {
     setLanguageState(lang);
     localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+  };
+
+  /** Changes the app language and saves it to the user's account (best effort when offline). */
+  const setLanguage = (lang: Language) => {
+    rememberLanguage(lang);
+    if (authService.getStoredToken()) {
+      api.put('auth/me/language', { language: lang }).catch(() => undefined);
+    }
+  };
+
+  /** After login, the account's saved language wins over this device's last choice. */
+  const applyProfile = (profile: User) => {
+    setUser(profile);
+    if (profile.language) rememberLanguage(profile.language);
   };
 
   useEffect(() => {
@@ -27,8 +42,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return;
       }
       try {
-        const profile = await authService.getMe();
-        setUser(profile);
+        applyProfile(await authService.getMe());
       } catch (err) {
         console.warn('Invalid or expired token, logging out:', err);
         authService.logout();
@@ -39,6 +53,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     }
     loadUser();
+    // api.ts fires this when the refresh token is also rejected.
+    const onExpired = () => {
+      setUser(null);
+      setToken(null);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, []);
 
   const login = async (phone: string, pass: string) => {
@@ -46,8 +67,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     try {
       const data = await authService.login(phone, pass);
       setToken(data.access_token);
-      const profile = await authService.getMe();
-      setUser(profile);
+      applyProfile(await authService.getMe());
     } finally {
       setIsLoading(false);
     }
@@ -58,8 +78,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     try {
       const data = await authService.register(phone, pass);
       setToken(data.access_token);
-      const profile = await authService.getMe();
-      setUser(profile);
+      // New account: save the language the farmer already picked on the login screen.
+      await api.put('auth/me/language', { language }).catch(() => undefined);
+      setUser(await authService.getMe());
     } finally {
       setIsLoading(false);
     }

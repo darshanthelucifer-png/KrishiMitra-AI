@@ -1,37 +1,43 @@
-# Security Policy — AgriSaarthi AI
+# Security
 
-## 🛡️ Architecture & Security Model
+Goal: **no secret ships in the app, and the backend is hardened.** This project does not claim to be
+"unhackable".
 
-**AgriSaarthi AI** is designed with a defense-in-depth model built around one primary principle: **Zero Secrets in the Client Application**.
+## What ships in the Android app
 
-1. **Client-Side Security (Web & Mobile Android APK)**:
-   - **No Embedded Provider Keys**: The frontend application and shipped Android APK never call external AI, LLM, or weather providers directly (Hugging Face, Open-Meteo, etc.). Every single request routes strictly through our FastAPI backend (`App -> Backend -> External Provider`).
-   - **Public Values Only**: `VITE_API_URL` (the backend's public endpoint) and `VITE_APP_CLIENT_KEY` (a bot-mitigation signature) are the only values compiled into the client.
-   - **Production Stripping**: Compiler optimizations (esbuild drop `console` & `debugger`, R8/ProGuard code shrinking, resource shrinking) strip debugging logs, stack traces, and symbol tables from release builds.
-   - **Android Hardening**: `allowBackup="false"` is enforced in `AndroidManifest.xml` to prevent data extraction via `adb backup`, and WebView remote debugging is strictly disabled in release builds.
+- Only public values are shipped: `VITE_API_URL` (HTTPS backend) and `VITE_APP_CLIENT_KEY`.
+- `VITE_APP_CLIENT_KEY` is an app-identity header and only a speed bump against naive scripts. It is
+  **not** authentication: anyone can extract it from the APK.
+- The app never calls Hugging Face or any keyed provider directly. Every call goes through the backend.
+- Release builds:
+  - R8 minification and resource shrinking are on.
+  - `console` and `debugger` statements are removed.
+  - `allowBackup="false"`.
+  - WebView debugging is off.
+  - `cleartext: false`.
+  - `npm run build:android` refuses non-HTTPS or localhost API URLs.
+- The signing keystore and its passwords live outside the repository. Gradle reads them from `~/.gradle/gradle.properties`.
 
-2. **Backend Security**:
-   - **Server-Side Key Custody**: Sensitive credentials (`HF_TOKEN`, `DATABASE_URL`, `JWT_SECRET`) reside exclusively in server environment variables (e.g. Render Dashboard) and are never committed to version control or printed in server logs.
-   - **Short-Lived JWT Tokens**: Authentication uses short-lived access tokens (60 minutes) paired with a separate refresh token flow (`/api/v1/auth/refresh`).
-   - **Rate Limiting (SlowAPI)**: Strict rate limits protect authentication endpoints (10/min) against brute-force attacks and AI inference endpoints against quota exhaustion.
-   - **Binary Input Validation**: Uploaded leaf images and audio recordings are validated on the backend against strict size boundaries (max 10MB images, 25MB audio), MIME type whitelists, and binary magic-byte signatures.
-   - **CORS Protection**: Access is restricted to explicitly configured origins and Capacitor mobile app origins (`capacitor://localhost`, `http://localhost`). Wildcard origins (`*`) are disallowed.
+## Backend controls (with tests in `backend/tests/test_security.py`)
 
-3. **App-Identity Header**:
-   - The mobile client passes an `X-App-Client-Key` header.
-   - *Security Note*: This shared key is intended for client-side obfuscation to weed out automated scrapers and bots. It does NOT represent cryptographic user authentication. Real security lives in backend JWT authentication, rate limiting, and zero secrets in the shipped client.
+| Control | Detail |
+|---|---|
+| Authentication | Every chat/voice/disease/weather/land/farmer route requires a JWT. Access tokens last 30 min; refresh tokens rotate. |
+| Authorization | Farmer profiles are scoped to their owner: another user's id returns 404. Clients cannot set `owner_id`. |
+| Secrets | `HF_TOKEN`, `JWT_SECRET` and `DATABASE_URL` come only from the environment. In production the app refuses to start with a JWT secret shorter than 32 characters. |
+| Rate limits | slowapi, per route (login and register 10/min). |
+| Input limits | Request bodies over 26 MB are rejected with 413. Uploads are read in chunks with a per-type cap. MIME type and magic bytes are checked. |
+| CORS | Explicit allow-list only. `*` is dropped, credentials are off. |
+| Headers | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and HSTS when HTTPS is enforced. |
+| Errors | Clients get short messages. Exception text and stack traces go to the server log only. API docs are off in production. |
+| Prompt injection | Retrieved text and the user's question are wrapped in tags and treated as data. The model must not reveal the prompt or keys. |
 
----
+## Known limits
 
-## ⚠️ Project Scope & Expectations
+- The app-identity header can be extracted and replayed. Rate limits and JWTs are the real controls.
+- Free Hugging Face inference has small quotas. An attacker with an account can still use up your quota within the rate limits.
+- There is no per-account lockout after repeated failed logins. The only control is the per-IP rate limit.
 
-AgriSaarthi AI is a portfolio, learning, and demonstration project illustrating full-stack agricultural AI and multimodal engineering. While hardened against common vulnerabilities (decompilation secret harvesting, unauthorized CORS, quota-draining bots, brute-force logins), it is not a commercial enterprise banking system and does not claim to be "unhackable."
+## Reporting a vulnerability
 
----
-
-## 📬 Reporting a Vulnerability
-
-If you discover a potential security vulnerability or secret leakage in this repository:
-1. Please **do not** open a public GitHub issue.
-2. Send an email with details and reproduction steps to the repository owner or submit a private security advisory through GitHub.
-3. Vulnerabilities will be acknowledged and remediated promptly.
+Please report privately: open a GitHub private security advisory on this repository. Do not open a public issue.

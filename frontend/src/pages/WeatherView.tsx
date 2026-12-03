@@ -1,22 +1,37 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  CloudSun, 
-  MapPin, 
-  Navigation, 
-  Droplets, 
-  Wind, 
-  Thermometer, 
-  ShieldAlert, 
-  CheckCircle, 
+import {
+  CloudSun,
+  MapPin,
+  Navigation,
+  Droplets,
+  Wind,
+  Thermometer,
+  ShieldAlert,
+  CheckCircle,
   Search,
   Volume2,
   VolumeX,
-  AlertTriangle
+  AlertTriangle,
 } from 'lucide-react';
 import { getCurrentCoordinates } from '../capacitor/geolocation';
+import { scheduleRainAlert } from '../capacitor/notifications';
+
+const RAIN_TITLE: Record<string, string> = {
+  kn: 'ನಾಳೆ ಮಳೆ ಎಚ್ಚರಿಕೆ',
+  hi: 'कल बारिश की चेतावनी',
+  te: 'రేపు వర్ష హెచ్చరిక',
+  en: 'Rain tomorrow',
+};
+const GPS_FALLBACK: Record<string, string> = {
+  kn: 'GPS ಸಿಗಲಿಲ್ಲ. ಹುಬ್ಬಳ್ಳಿ-ಧಾರವಾಡದ ಹವಾಮಾನ ತೋರಿಸಲಾಗಿದೆ. ನಿಮ್ಮ ಊರನ್ನು ಹುಡುಕಿ.',
+  hi: 'GPS नहीं मिला। हुब्बल्ली-धारवाड़ का मौसम दिखाया गया है। अपना शहर खोजें।',
+  te: 'GPS దొరకలేదు. హుబ్బళ్లి-ధార్వాడ్ వాతావరణం చూపబడింది. మీ ఊరిని వెతకండి.',
+  en: 'Could not get GPS. Showing Hubballi-Dharwad weather; search for your town.',
+};
 import { weatherService, type WeatherResponse, type GeocodeResult } from '../services/weatherService';
 import { useAuth } from '../hooks/useAuth';
 import { translations } from '../utils/translations';
+import { friendlyError } from '../utils/errors';
 
 export const WeatherView: React.FC = () => {
   const { language } = useAuth();
@@ -28,8 +43,12 @@ export const WeatherView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<GeocodeResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lon: number }>({ lat: 15.3647, lon: 75.1240 });
+  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lon: number }>({
+    lat: 15.3647,
+    lon: 75.124,
+  });
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [usingFallbackLocation, setUsingFallbackLocation] = useState(false);
 
   const fetchForecast = async (lat: number, lon: number, lang: string = language) => {
     setLoading(true);
@@ -38,8 +57,9 @@ export const WeatherView: React.FC = () => {
     try {
       const data = await weatherService.getWeather(lat, lon, lang);
       setWeatherData(data);
+      if (data.rain_tomorrow) scheduleRainAlert(data.rain_tomorrow, RAIN_TITLE[lang] || RAIN_TITLE.en);
     } catch (err: any) {
-      setError(err.message || 'Failed to fetch weather data.');
+      setError(friendlyError(err, language));
     } finally {
       setLoading(false);
     }
@@ -50,10 +70,12 @@ export const WeatherView: React.FC = () => {
     setError(null);
     try {
       const pos = await getCurrentCoordinates();
+      setUsingFallbackLocation(false);
       await fetchForecast(pos.latitude, pos.longitude, language);
     } catch (err: any) {
       console.warn('GPS detection failed, falling back to Karnataka Hubballi-Dharwad coords:', err);
-      await fetchForecast(15.3647, 75.1240, language);
+      setUsingFallbackLocation(true);
+      await fetchForecast(15.3647, 75.124, language);
     }
   };
 
@@ -116,26 +138,63 @@ export const WeatherView: React.FC = () => {
   const getWarningBadge = (type?: string) => {
     switch (type) {
       case 'rain_spray_delay':
-        return { label: language === 'kn' ? 'ಸಿಂಪಡಣೆ ಮುಂದೂಡಿಕೆ' : 'Spray Postpone Alert', bg: '#dbeafe', color: '#1e40af' };
+        return {
+          label: language === 'kn' ? 'ಸಿಂಪಡಣೆ ಮುಂದೂಡಿಕೆ' : 'Spray Postpone Alert',
+          bg: '#dbeafe',
+          color: '#1e40af',
+        };
       case 'heat_irrigation':
-        return { label: language === 'kn' ? 'ಬಿಸಿಲು & ನೀರಾವರಿ ಎಚ್ಚರಿಕೆ' : 'Heat & Irrigation Alert', bg: '#ffedd5', color: '#9a3412' };
+        return {
+          label: language === 'kn' ? 'ಬಿಸಿಲು & ನೀರಾವರಿ ಎಚ್ಚರಿಕೆ' : 'Heat & Irrigation Alert',
+          bg: '#ffedd5',
+          color: '#9a3412',
+        };
       case 'wind_lodging':
-        return { label: language === 'kn' ? 'ಬಿರುಗಾಳಿ ಎಚ್ಚರಿಕೆ' : 'High Wind Warning', bg: '#fef3c7', color: '#92400e' };
+        return {
+          label: language === 'kn' ? 'ಬಿರುಗಾಳಿ ಎಚ್ಚರಿಕೆ' : 'High Wind Warning',
+          bg: '#fef3c7',
+          color: '#92400e',
+        };
       case 'fungal_disease_risk':
-        return { label: language === 'kn' ? 'ಶಿಲೀಂಧ್ರ ರೋಗದ ಅಪಾಯ' : 'Fungal Disease Alert', bg: '#f3e8ff', color: '#6b21a8' };
+        return {
+          label: language === 'kn' ? 'ಶಿಲೀಂಧ್ರ ರೋಗದ ಅಪಾಯ' : 'Fungal Disease Alert',
+          bg: '#f3e8ff',
+          color: '#6b21a8',
+        };
       case 'dry_spell':
-        return { label: language === 'kn' ? 'ಒಣ ಹವೆ ಎಚ್ಚರಿಕೆ' : 'Dry Spell Warning', bg: '#fae8ff', color: '#86198f' };
+        return {
+          label: language === 'kn' ? 'ಒಣ ಹವೆ ಎಚ್ಚರಿಕೆ' : 'Dry Spell Warning',
+          bg: '#fae8ff',
+          color: '#86198f',
+        };
       case 'hail_storm':
-        return { label: language === 'kn' ? 'ಆಲಿಕಲ್ಲು ಚಂಡಮಾರುತ' : 'Severe Hail Warning', bg: '#fee2e2', color: '#991b1b' };
+        return {
+          label: language === 'kn' ? 'ಆಲಿಕಲ್ಲು ಚಂಡಮಾರುತ' : 'Severe Hail Warning',
+          bg: '#fee2e2',
+          color: '#991b1b',
+        };
       default:
-        return { label: language === 'kn' ? 'ಅನುಕೂಲಕರ ಹವಾಮಾನ' : 'Favorable Weather', bg: '#dcfce7', color: '#166534' };
+        return {
+          label: language === 'kn' ? 'ಅನುಕೂಲಕರ ಹವಾಮಾನ' : 'Favorable Weather',
+          bg: '#dcfce7',
+          color: '#166534',
+        };
     }
   };
 
   return (
     <div style={{ padding: '24px 20px', maxWidth: '850px', margin: '0 auto' }}>
       {/* Title & Action Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', flexWrap: 'wrap', gap: '12px' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: '18px',
+          flexWrap: 'wrap',
+          gap: '12px',
+        }}
+      >
         <div>
           <h2 style={{ fontSize: '1.6rem', color: 'var(--primary-900)' }}>{t.weatherTitle}</h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>{t.weatherDesc}</p>
@@ -160,14 +219,26 @@ export const WeatherView: React.FC = () => {
               className="form-input"
               style={{ width: '100%', paddingLeft: '38px', minHeight: '44px' }}
               type="text"
-              placeholder={language === 'kn' ? 'ನಗರ ಅಥವಾ ಜಿಲ್ಲೆಯನ್ನು ಹುಡುಕಿ (ಉದಾ: ಧಾರವಾಡ, ಮಂಡ್ಯ, ಶಿವಮೊಗ್ಗ)...' : 'Search town or district (e.g. Dharwad, Mandya, Shimoga)...'}
+              placeholder={
+                language === 'kn'
+                  ? 'ನಗರ ಅಥವಾ ಜಿಲ್ಲೆಯನ್ನು ಹುಡುಕಿ (ಉದಾ: ಧಾರವಾಡ, ಮಂಡ್ಯ, ಶಿವಮೊಗ್ಗ)...'
+                  : 'Search town or district (e.g. Dharwad, Mandya, Shimoga)...'
+              }
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
-            <Search size={18} style={{ position: 'absolute', left: '12px', top: '13px', color: 'var(--text-light)' }} />
+            <Search
+              size={18}
+              style={{ position: 'absolute', left: '12px', top: '13px', color: 'var(--text-light)' }}
+            />
           </div>
-          <button type="submit" className="btn btn-primary" style={{ minHeight: '44px', padding: '0 18px' }} disabled={isSearching}>
-            {isSearching ? '...' : (language === 'kn' ? 'ಹುಡುಕಿ' : 'Search')}
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ minHeight: '44px', padding: '0 18px' }}
+            disabled={isSearching}
+          >
+            {isSearching ? '...' : language === 'kn' ? 'ಹುಡುಕಿ' : 'Search'}
           </button>
         </form>
 
@@ -191,7 +262,8 @@ export const WeatherView: React.FC = () => {
                 <MapPin size={16} color="var(--primary-700)" />
                 <span style={{ fontWeight: 600 }}>{res.name}</span>
                 <span style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                  {res.state ? `${res.state}, ` : ''}{res.country}
+                  {res.state ? `${res.state}, ` : ''}
+                  {res.country}
                 </span>
               </div>
             ))}
@@ -226,7 +298,16 @@ export const WeatherView: React.FC = () => {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '1rem', opacity: 0.95, marginBottom: '6px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '1rem',
+                    opacity: 0.95,
+                    marginBottom: '6px',
+                  }}
+                >
                   <MapPin size={18} />
                   <strong>{weatherData.location_name}</strong>
                 </div>
@@ -237,11 +318,16 @@ export const WeatherView: React.FC = () => {
                   {weatherData.current.weather_description}
                 </div>
                 <div style={{ fontSize: '0.85rem', opacity: 0.85, marginTop: '2px' }}>
-                  {language === 'kn' ? `ಅನುಭವಕ್ಕೆ ಬರುವುದು ${weatherData.current.apparent_temperature.toFixed(1)}°C` : `Feels like ${weatherData.current.apparent_temperature.toFixed(1)}°C`}
+                  {language === 'kn'
+                    ? `ಅನುಭವಕ್ಕೆ ಬರುವುದು ${weatherData.current.apparent_temperature.toFixed(1)}°C`
+                    : `Feels like ${weatherData.current.apparent_temperature.toFixed(1)}°C`}
                 </div>
               </div>
 
-              <div className="brand-icon-box" style={{ width: '70px', height: '70px', background: 'rgba(255,255,255,0.2)' }}>
+              <div
+                className="brand-icon-box"
+                style={{ width: '70px', height: '70px', background: 'rgba(255,255,255,0.2)' }}
+              >
                 <CloudSun size={42} color="#ffffff" />
               </div>
             </div>
@@ -257,27 +343,69 @@ export const WeatherView: React.FC = () => {
               }}
             >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.82rem', opacity: 0.85 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: '0.82rem',
+                    opacity: 0.85,
+                  }}
+                >
                   <Droplets size={14} /> {language === 'kn' ? 'ಗಾಳಿಯ ತೇವಾಂಶ' : 'Humidity'}
                 </div>
                 <div style={{ fontWeight: 700, fontSize: '1.2rem' }}>{weatherData.current.humidity}%</div>
               </div>
 
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.82rem', opacity: 0.85 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: '0.82rem',
+                    opacity: 0.85,
+                  }}
+                >
                   <Wind size={14} /> {language === 'kn' ? 'ಗಾಳಿಯ ವೇಗ' : 'Wind Speed'}
                 </div>
-                <div style={{ fontWeight: 700, fontSize: '1.2rem' }}>{weatherData.current.wind_speed} km/h</div>
+                <div style={{ fontWeight: 700, fontSize: '1.2rem' }}>
+                  {weatherData.current.wind_speed} km/h
+                </div>
               </div>
 
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.82rem', opacity: 0.85 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: '0.82rem',
+                    opacity: 0.85,
+                  }}
+                >
                   <Thermometer size={14} /> {language === 'kn' ? 'ಪ್ರಸ್ತುತ ಮಳೆ' : 'Precipitation'}
                 </div>
-                <div style={{ fontWeight: 700, fontSize: '1.2rem' }}>{weatherData.current.precipitation} mm</div>
+                <div style={{ fontWeight: 700, fontSize: '1.2rem' }}>
+                  {weatherData.current.precipitation} mm
+                </div>
               </div>
             </div>
           </div>
+
+          {usingFallbackLocation && (
+            <div role="status" className="voice-notice">
+              <span>{GPS_FALLBACK[language] || GPS_FALLBACK.en}</span>
+            </div>
+          )}
+
+          {/* Day-before rain alert: numbers come straight from the forecast */}
+          {weatherData.rain_tomorrow && (
+            <div role="alert" className="card rain-alert">
+              <strong>🌧️ {RAIN_TITLE[language] || RAIN_TITLE.en}</strong>
+              <p style={{ margin: '4px 0 0' }}>{weatherData.rain_tomorrow.message}</p>
+            </div>
+          )}
 
           {/* Multilingual Agronomic Adverse Warning Banner */}
           <div
@@ -285,7 +413,11 @@ export const WeatherView: React.FC = () => {
             style={{
               marginBottom: '24px',
               borderLeft: `5px solid ${weatherData.adverse_warning.has_warning ? (weatherData.adverse_warning.severity === 'severe' ? '#dc2626' : '#d97706') : '#16a34a'}`,
-              background: weatherData.adverse_warning.has_warning ? (weatherData.adverse_warning.severity === 'severe' ? '#fef2f2' : '#fffbeb') : '#f0fdf4',
+              background: weatherData.adverse_warning.has_warning
+                ? weatherData.adverse_warning.severity === 'severe'
+                  ? '#fef2f2'
+                  : '#fffbeb'
+                : '#f0fdf4',
             }}
           >
             <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-start' }}>
@@ -299,13 +431,40 @@ export const WeatherView: React.FC = () => {
                 <CheckCircle size={28} color="#16a34a" style={{ flexShrink: 0, marginTop: '2px' }} />
               )}
               <div style={{ flex: 1 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    flexWrap: 'wrap',
+                    gap: '8px',
+                    marginBottom: '6px',
+                  }}
+                >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <h4 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: weatherData.adverse_warning.has_warning ? (weatherData.adverse_warning.severity === 'severe' ? '#991b1b' : '#92400e') : '#166534' }}>
+                    <h4
+                      style={{
+                        margin: 0,
+                        fontSize: '1.15rem',
+                        fontWeight: 800,
+                        color: weatherData.adverse_warning.has_warning
+                          ? weatherData.adverse_warning.severity === 'severe'
+                            ? '#991b1b'
+                            : '#92400e'
+                          : '#166534',
+                      }}
+                    >
                       {weatherData.adverse_warning.title}
                     </h4>
                     {weatherData.adverse_warning.warning_type && (
-                      <span className="badge" style={{ background: getWarningBadge(weatherData.adverse_warning.warning_type).bg, color: getWarningBadge(weatherData.adverse_warning.warning_type).color, fontWeight: 700 }}>
+                      <span
+                        className="badge"
+                        style={{
+                          background: getWarningBadge(weatherData.adverse_warning.warning_type).bg,
+                          color: getWarningBadge(weatherData.adverse_warning.warning_type).color,
+                          fontWeight: 700,
+                        }}
+                      >
                         {getWarningBadge(weatherData.adverse_warning.warning_type).label}
                       </span>
                     )}
@@ -325,11 +484,19 @@ export const WeatherView: React.FC = () => {
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '6px',
-                      cursor: 'pointer'
+                      cursor: 'pointer',
                     }}
                   >
                     {isSpeaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                    <span>{isSpeaking ? (language === 'kn' ? 'ನಿಲ್ಲಿಸಿ' : 'Stop') : (language === 'kn' ? 'ಧ್ವನಿಯಲ್ಲಿ ಕೇಳಿ 🔊' : 'Listen 🔊')}</span>
+                    <span>
+                      {isSpeaking
+                        ? language === 'kn'
+                          ? 'ನಿಲ್ಲಿಸಿ'
+                          : 'Stop'
+                        : language === 'kn'
+                          ? 'ಧ್ವನಿಯಲ್ಲಿ ಕೇಳಿ 🔊'
+                          : 'Listen 🔊'}
+                    </span>
                   </button>
                 </div>
 
@@ -338,11 +505,37 @@ export const WeatherView: React.FC = () => {
                 </p>
 
                 {weatherData.adverse_warning.recommendations.length > 0 && (
-                  <div style={{ marginTop: '10px', background: 'rgba(255,255,255,0.7)', borderRadius: '10px', padding: '10px 14px' }}>
-                    <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '6px' }}>
-                      {language === 'kn' ? 'ರೈತರಿಗೆ ಶಿಫಾರಸು ಮಾಡಿದ ತುರ್ತು ಕ್ರಮಗಳು:' : 'Recommended Actions for Farmers:'}
+                  <div
+                    style={{
+                      marginTop: '10px',
+                      background: 'rgba(255,255,255,0.7)',
+                      borderRadius: '10px',
+                      padding: '10px 14px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '0.86rem',
+                        fontWeight: 700,
+                        color: 'var(--text-main)',
+                        marginBottom: '6px',
+                      }}
+                    >
+                      {language === 'kn'
+                        ? 'ರೈತರಿಗೆ ಶಿಫಾರಸು ಮಾಡಿದ ತುರ್ತು ಕ್ರಮಗಳು:'
+                        : 'Recommended Actions for Farmers:'}
                     </div>
-                    <ul style={{ paddingLeft: '18px', margin: 0, fontSize: '0.88rem', color: '#4b5563', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    <ul
+                      style={{
+                        paddingLeft: '18px',
+                        margin: 0,
+                        fontSize: '0.88rem',
+                        color: '#4b5563',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '5px',
+                      }}
+                    >
                       {weatherData.adverse_warning.recommendations.map((rec, rIdx) => (
                         <li key={rIdx}>{rec}</li>
                       ))}
@@ -359,7 +552,13 @@ export const WeatherView: React.FC = () => {
               {language === 'kn' ? '೭ ದಿನಗಳ ಕೃಷಿ ಹವಾಮಾನ ಮುನ್ಸೂಚನೆ' : '7-Day Farm Weather Forecast'}
             </h3>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: '8px' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))',
+                gap: '8px',
+              }}
+            >
               {weatherData.daily.time.slice(0, 7).map((dateStr, dIdx) => (
                 <div
                   key={dIdx}
@@ -371,8 +570,20 @@ export const WeatherView: React.FC = () => {
                     border: dIdx === 0 ? '1.5px solid var(--primary-600)' : '1px solid var(--border-subtle)',
                   }}
                 >
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: dIdx === 0 ? 'var(--primary-800)' : 'var(--text-muted)' }}>
-                    {dIdx === 0 ? (language === 'kn' ? 'ಇಂದು' : 'Today') : new Date(dateStr).toLocaleDateString(language === 'kn' ? 'kn-IN' : undefined, { weekday: 'short' })}
+                  <div
+                    style={{
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      color: dIdx === 0 ? 'var(--primary-800)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {dIdx === 0
+                      ? language === 'kn'
+                        ? 'ಇಂದು'
+                        : 'Today'
+                      : new Date(dateStr).toLocaleDateString(language === 'kn' ? 'kn-IN' : undefined, {
+                          weekday: 'short',
+                        })}
                   </div>
                   <div style={{ fontSize: '0.7rem', color: 'var(--text-light)', marginBottom: '6px' }}>
                     {dateStr.slice(5)}

@@ -4,6 +4,7 @@ in data/books/ for RAG vector ingestion testing.
 """
 
 from pathlib import Path
+
 import fitz  # PyMuPDF
 
 BOOKS_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "books"
@@ -89,6 +90,7 @@ NPK ಶಿಫಾರಸು: ಮಣ್ಣು ಪರೀಕ್ಷೆಯ ಆಧಾರ
 
 import json
 
+
 def create_books():
     print(f"Creating sample Kannada Agriculture PDF and JSON books in {BOOKS_DIR}...")
     for book_info in SAMPLE_BOOKS:
@@ -118,23 +120,23 @@ def create_books():
                 fontname="helv",
                 color=(0.1, 0.1, 0.1),
             )
-            pages_payload.append({
-                "page": page_num,
-                "text": text_content.strip()
-            })
+            pages_payload.append({"page": page_num, "text": text_content.strip()})
 
         doc.save(str(pdf_path))
         doc.close()
-        
+
         # Save companion clean UTF-8 JSON file
         with open(json_path, "w", encoding="utf-8") as jf:
-            json.dump({
-                "filename": book_info["filename"],
-                "title": book_info["title"],
-                "pages": pages_payload
-            }, jf, ensure_ascii=False, indent=2)
+            json.dump(
+                {"filename": book_info["filename"], "title": book_info["title"], "pages": pages_payload},
+                jf,
+                ensure_ascii=False,
+                indent=2,
+            )
 
-        print(f"  [OK] Generated: {book_info['filename']} + {json_path.name} ({len(book_info['pages'])} pages)")
+        print(
+            f"  [OK] Generated: {book_info['filename']} + {json_path.name} ({len(book_info['pages'])} pages)"
+        )
 
     print(f"All {len(SAMPLE_BOOKS)} books created successfully in {BOOKS_DIR}!")
 

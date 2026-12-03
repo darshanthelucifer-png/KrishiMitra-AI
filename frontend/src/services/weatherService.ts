@@ -30,6 +30,8 @@ export interface AdverseWarning {
   language?: string;
 }
 
+import type { RainTomorrow } from '../capacitor/notifications';
+
 export interface WeatherResponse {
   latitude: number;
   longitude: number;
@@ -37,6 +39,8 @@ export interface WeatherResponse {
   current: WeatherCurrent;
   daily: WeatherDaily;
   adverse_warning: AdverseWarning;
+  /** Set when tomorrow's forecast rain crosses the alert threshold. */
+  rain_tomorrow?: RainTomorrow | null;
   language?: string;
   crop_name?: string;
 }

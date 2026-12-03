@@ -13,10 +13,12 @@ Learning Focus (FastAPI & Full-Stack Voice Concepts):
 """
 
 import base64
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
+
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
-from app.core.validation import validate_audio_upload
+from app.core.validation import MAX_AUDIO_SIZE_BYTES, read_upload, validate_audio_upload
 from app.schemas.voice import (
     TranscriptionResponse,
     TTSRequest,
@@ -44,7 +46,7 @@ async def transcribe_speech(
     language: str = Form(default="auto", description="Language hint ('kn', 'hi', 'te', 'en', or 'auto')."),
 ) -> TranscriptionResponse:
     """Transcribes audio file to text with language detection."""
-    content = await file.read()
+    content = await read_upload(file, MAX_AUDIO_SIZE_BYTES)
     validate_audio_upload(content, file.content_type)
 
     try:
@@ -57,33 +59,7 @@ async def transcribe_speech(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(val_err),
-        )
-
-
-@router.post(
-    "/tts",
-    status_code=status.HTTP_200_OK,
-    summary="Synthesize speech audio stream (TTS)",
-    description="Converts text into emotional audio stream (WAV) using Indic Parler-TTS / Meta MMS in Kannada, Hindi, Telugu, or English.",
-)
-@limiter.limit("30/minute")
-async def text_to_speech_stream(
-    request: Request,
-    payload: TTSRequest,
-) -> Response:
-    """Returns raw audio bytes with audio/wav media type for direct HTML5 playback."""
-    output = await voice_service.synthesize_speech(
-        text=payload.text,
-        language=payload.language,
-        speed=payload.speed,
-        emotion=payload.emotion,
-        caption=payload.caption,
-    )
-    return Response(
-        content=output.audio_bytes,
-        media_type=output.media_type,
-        headers={"Content-Disposition": f'inline; filename="speech_{payload.language}.wav"'},
-    )
+        ) from val_err
 
 
 @router.post(
@@ -135,7 +111,7 @@ async def voice_query_round_trip(
     language: str = Form(default="auto", description="Language hint."),
 ) -> VoiceQueryResponse:
     """Executes the complete hands-free speech-to-speech advisory loop."""
-    content = await file.read()
+    content = await read_upload(file, MAX_AUDIO_SIZE_BYTES)
     validate_audio_upload(content, file.content_type)
 
     try:
@@ -148,4 +124,4 @@ async def voice_query_round_trip(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(val_err),
-        )
+        ) from val_err

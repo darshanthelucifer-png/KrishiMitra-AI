@@ -4,21 +4,17 @@ Soil remedies, and Procedural Metric Farm Blueprint SVG generation.
 """
 
 import io
+
 import pytest
 from PIL import Image, ImageDraw
 
 from app.schemas.land import (
-    VisualSoilEstimate,
-    SoilGridsData,
-    ClimateContext,
-    SoilRemedy,
-    CropPlanRecommendation,
     FarmBlueprint,
-    LandAnalysisResponse,
+    SoilGridsData,
 )
-from app.services.soilgrids_service import SoilGridsService
 from app.services.blueprint_generator import BlueprintGenerator
 from app.services.land_visualizer_service import LandVisualizerService
+from app.services.soilgrids_service import SoilGridsService
 
 
 def create_synthetic_land_image() -> bytes:
@@ -55,7 +51,7 @@ def test_blueprint_generator_metrics_and_svg():
         water_source="borewell",
         primary_crop="Finger Millet (Ragi)",
         secondary_crop="Red Gram / Pigeon Pea",
-        language="kn"
+        language="kn",
     )
 
     assert blueprint.total_area_acres == acres
@@ -68,8 +64,12 @@ def test_blueprint_generator_metrics_and_svg():
         if zone.zone_type != "boundary_trees":
             assert zone.x_m >= 0, f"Zone {zone.zone_id} x_m < 0"
             assert zone.y_m >= 0, f"Zone {zone.zone_id} y_m < 0"
-            assert zone.x_m + zone.width_m <= blueprint.plot_width_m + 0.5, f"Zone {zone.zone_id} exceeds width"
-            assert zone.y_m + zone.length_m <= blueprint.plot_length_m + 0.5, f"Zone {zone.zone_id} exceeds length"
+            assert (
+                zone.x_m + zone.width_m <= blueprint.plot_width_m + 0.5
+            ), f"Zone {zone.zone_id} exceeds width"
+            assert (
+                zone.y_m + zone.length_m <= blueprint.plot_length_m + 0.5
+            ), f"Zone {zone.zone_id} exceeds length"
 
     # Verify SVG structure
     assert "<svg" in blueprint.svg_blueprint
@@ -89,7 +89,7 @@ def test_soil_remedies_acidic_and_sodic():
         sand_pct=60.0,
         silt_pct=20.0,
         organic_carbon_g_kg=4.5,
-        is_live_api=False
+        is_live_api=False,
     )
     remedies = LandVisualizerService._generate_soil_remedies(acidic_soil, language="en")
     remedy_texts = " ".join([r.action + " " + r.condition for r in remedies]).lower()
@@ -104,7 +104,7 @@ def test_soil_remedies_acidic_and_sodic():
         sand_pct=30.0,
         silt_pct=30.0,
         organic_carbon_g_kg=7.0,
-        is_live_api=False
+        is_live_api=False,
     )
     sodic_remedies = LandVisualizerService._generate_soil_remedies(sodic_soil, language="en")
     sodic_texts = " ".join([r.action + " " + r.condition for r in sodic_remedies]).lower()
@@ -122,13 +122,16 @@ async def test_full_land_analysis_pipeline():
         language="kn",
         plot_size_acres=3.0,
         plot_shape="rectangular",
-        water_source="borewell"
+        water_source="borewell",
     )
 
     # 1. Visual appraisal must be explicitly labeled as estimate
     visual = res["visual_estimate"]
     assert visual["is_estimate"] is True
-    assert "ಗಮನಿಸಿ" in visual["soil_test_recommendation"] or "ಮಣ್ಣು ಪರೀಕ್ಷೆ" in visual["soil_test_recommendation"]
+    assert (
+        "ಗಮನಿಸಿ" in visual["soil_test_recommendation"]
+        or "ಮಣ್ಣು ಪರೀಕ್ಷೆ" in visual["soil_test_recommendation"]
+    )
 
     # 2. Real SoilGrids data
     soil = res["soil_data"]

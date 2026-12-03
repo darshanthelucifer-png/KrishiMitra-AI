@@ -1,15 +1,14 @@
-"""
-One-off PDF Ingestion Script for AgriSaarthi AI RAG Vector Pipeline.
-Parses PDFs from data/books/, chunks text with overlap, generates embeddings,
-and stores in persistent local ChromaDB with book title and page metadata.
+"""Rebuilds the knowledge base from data/books/*.pdf.
 
-Learning Focus (Python Concepts):
-- Pathlib (Path object): Cross-platform, object-oriented filesystem path manipulation.
-- Generators and Iteration: Streaming chunk processing to minimize RAM usage.
-- Vector Embeddings & Indexing: Converting raw agricultural text into dense vector space
-  for semantic similarity retrieval.
+Drops the collection, chunks every page (~350 tokens, 15% overlap), removes duplicate chunks by
+content hash, embeds with bge-m3 through the HF API (stops if unavailable: no fallback vectors),
+checks the vector size, then rebuilds BM25.
+
+    python scripts/ingest_books.py
 """
 
+import asyncio
+import hashlib
 import sys
 from pathlib import Path
 
@@ -17,10 +16,12 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
+from app.ai import embeddings
+from app.ai.hybrid_retriever import HybridRetriever
 from app.ai.retriever import ChromaRetriever
+from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.utils.file_utils import extract_pdf_pages
-from app.ai.hybrid_retriever import HybridRetriever
 from app.utils.text_utils import chunk_text, extract_metadata_tags
 
 configure_logging()
@@ -30,7 +31,7 @@ BASE_DIR = BACKEND_DIR.parent
 BOOKS_DIR = BASE_DIR / "data" / "books"
 
 
-def ingest_books(books_dir: Path = BOOKS_DIR) -> int:
+async def ingest_books(books_dir: Path = BOOKS_DIR) -> int:
     """
     Ingests all PDF books from books_dir into ChromaDB.
     Returns the total number of chunks successfully indexed.
@@ -54,6 +55,8 @@ def ingest_books(books_dir: Path = BOOKS_DIR) -> int:
     all_ids: list[str] = []
 
     total_pages = 0
+    seen_hashes: set[str] = set()
+    duplicates = 0
 
     for pdf_path in pdf_files:
         print(f"\nProcessing book: {pdf_path.name}")
@@ -69,6 +72,11 @@ def ingest_books(books_dir: Path = BOOKS_DIR) -> int:
 
             chunk_idx = 0
             for chunk in chunk_text(page_text, target_tokens=350, overlap_pct=0.15):
+                digest = hashlib.sha1(" ".join(chunk.split()).encode("utf-8")).hexdigest()
+                if digest in seen_hashes:
+                    duplicates += 1
+                    continue
+                seen_hashes.add(digest)
                 chunk_id = f"{pdf_path.stem}_p{page_num}_c{chunk_idx}"
                 all_docs.append(chunk)
 
@@ -86,18 +94,24 @@ def ingest_books(books_dir: Path = BOOKS_DIR) -> int:
                 all_ids.append(chunk_id)
                 chunk_idx += 1
 
-    print("\nResetting old ChromaDB collection to purge invalid or corrupt chunks...")
-    ChromaRetriever.reset_collection()
+    print(f"Skipped {duplicates} duplicate chunks.")
+    print(f"Embedding {len(all_docs)} chunks with {settings.embedding_model} ...")
+    vectors = await embeddings.embed(all_docs)
+    if vectors is None:
+        print("ERROR: embedding model unavailable (check HF_TOKEN permissions). Nothing was changed.")
+        return 0
+    if any(len(v) != settings.embedding_dim for v in vectors):
+        raise SystemExit("embedding dimension mismatch")
 
-    print("\nIndexing clean Kannada text into persistent ChromaDB collection...")
-    # Add documents in batches of 50 to maintain optimal memory
+    print("Dropping old collection and indexing ...")
+    ChromaRetriever.reset_collection()
     batch_size = 50
     total_chunks = len(all_docs)
-
     for i in range(0, total_chunks, batch_size):
         end_idx = min(i + batch_size, total_chunks)
         ChromaRetriever.add_documents(
             documents=all_docs[i:end_idx],
+            embeddings=vectors[i:end_idx],
             metadatas=all_metadatas[i:end_idx],
             ids=all_ids[i:end_idx],
         )
@@ -116,18 +130,8 @@ def ingest_books(books_dir: Path = BOOKS_DIR) -> int:
     print(f"  BM25 Total Chunks     : {bm25_count}")
     print("=" * 65)
 
-    # Verification similarity search
-    test_query = "ರಾಗಿ ಬೆಂಕಿ ರೋಗ ನಿಯಂತ್ರಣ"
-    print("\nTesting Similarity Retrieval from ChromaDB...")
-    results = ChromaRetriever.similarity_search(test_query, top_k=2)
-    for idx, r in enumerate(results, 1):
-        print(f"  Match {idx}: [{r['book']}, Page {r['page']}] (Score: {r['score']})")
-        clean_snip = r['text'][:100].replace('\n', ' ')
-        safe_snippet = clean_snip.encode('ascii', errors='backslashreplace').decode('ascii')
-        print(f"    Snippet: {safe_snippet}...")
-
     return total_chunks
 
 
 if __name__ == "__main__":
-    ingest_books()
+    asyncio.run(ingest_books())

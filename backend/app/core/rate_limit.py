@@ -23,7 +23,7 @@ Educational Overview & Architecture Concepts:
 ========================================================================================
 """
 
-from fastapi import Request, Response, status
+from fastapi import Request, status
 from fastapi.responses import JSONResponse
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded

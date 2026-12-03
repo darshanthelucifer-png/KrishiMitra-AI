@@ -6,7 +6,8 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    cleartext: true,
+    // HTTPS only: the APK can never talk to the backend over plain HTTP.
+    cleartext: false,
   },
 };
 
