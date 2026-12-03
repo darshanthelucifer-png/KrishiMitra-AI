@@ -5,6 +5,7 @@ and remote NLLB-200 mocking.
 """
 
 from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -188,7 +189,9 @@ async def test_translate_remote_hf_nllb_mock(client: TestClient):
     cache_key = ("en", "kn", "best organic fertilizer for ragi")
     translation_service._cache.pop(cache_key, None)
 
-    with patch.object(translation_service, "_call_hf_nllb", new=AsyncMock(return_value="ರಾಗಿಗೆ ಉತ್ತಮ ರಸಗೊಬ್ಬರ")):
+    with patch.object(
+        translation_service, "_call_hf_nllb", new=AsyncMock(return_value="ರಾಗಿಗೆ ಉತ್ತಮ ರಸಗೊಬ್ಬರ")
+    ):
         result = await translation_service.translate(
             text="Best organic fertilizer for ragi",
             target_language="kn",

@@ -1,11 +1,4 @@
-"""
-FarmerService encapsulates all farmer profile business logic.
-
-Learning focus (Python concepts):
-- Object-Oriented Design: class-based service separation.
-- staticmethod usage: pure operations that don't need class instance state.
-- Type hints with Optional and domain-specific return types.
-"""
+"""Farmer profile business logic. Every query is scoped to the owning user."""
 
 from sqlalchemy.orm import Session
 
@@ -14,30 +7,27 @@ from app.schemas.farmer import FarmerCreate, FarmerUpdate
 
 
 class FarmerService:
-    """Business logic for creating and managing farmer profiles."""
-
     @staticmethod
-    def create_farmer(db: Session, payload: FarmerCreate) -> Farmer:
-        farmer = Farmer(**payload.model_dump())
+    def create_farmer(db: Session, payload: FarmerCreate, owner_id: int) -> Farmer:
+        farmer = Farmer(**payload.model_dump(), owner_id=owner_id)
         db.add(farmer)
         db.commit()
         db.refresh(farmer)
         return farmer
 
     @staticmethod
-    def list_farmers(db: Session) -> list[Farmer]:
-        return db.query(Farmer).order_by(Farmer.id.desc()).all()
+    def list_farmers(db: Session, owner_id: int) -> list[Farmer]:
+        return db.query(Farmer).filter(Farmer.owner_id == owner_id).order_by(Farmer.id.desc()).all()
 
     @staticmethod
-    def get_farmer_by_id(db: Session, farmer_id: int) -> Farmer | None:
-        return db.query(Farmer).filter(Farmer.id == farmer_id).first()
+    def get_owned_farmer(db: Session, farmer_id: int, owner_id: int) -> Farmer | None:
+        """Returns the farmer only if it belongs to `owner_id` (others look like 404, not 403)."""
+        return db.query(Farmer).filter(Farmer.id == farmer_id, Farmer.owner_id == owner_id).first()
 
     @staticmethod
     def update_farmer(db: Session, farmer: Farmer, payload: FarmerUpdate) -> Farmer:
-        updates = payload.model_dump(exclude_unset=True)
-        for field, value in updates.items():
+        for field, value in payload.model_dump(exclude_unset=True).items():
             setattr(farmer, field, value)
-
         db.add(farmer)
         db.commit()
         db.refresh(farmer)

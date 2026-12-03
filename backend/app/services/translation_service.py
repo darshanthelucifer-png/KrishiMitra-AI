@@ -29,9 +29,8 @@ Educational Overview & Architecture Concepts:
 """
 
 import re
-from typing import Dict, List, Optional, Tuple
-import httpx
 
+from app.ai import hf_client
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.schemas.translation import (
@@ -44,14 +43,14 @@ from app.schemas.translation import (
 logger = get_logger(__name__)
 
 # NLLB-200 Language Tag Mapping
-NLLB_LANGUAGE_MAP: Dict[str, str] = {
+NLLB_LANGUAGE_MAP: dict[str, str] = {
     "kn": "kan_Knda",
     "hi": "hin_Deva",
     "te": "tel_Telu",
     "en": "eng_Latn",
 }
 
-SUPPORTED_LANGUAGES_INFO: List[LanguageOption] = [
+SUPPORTED_LANGUAGES_INFO: list[LanguageOption] = [
     LanguageOption(code="kn", name="Kannada", native_name="ಕನ್ನಡ", nllb_code="kan_Knda"),
     LanguageOption(code="hi", name="Hindi", native_name="हिन्दी", nllb_code="hin_Deva"),
     LanguageOption(code="te", name="Telugu", native_name="తెలుగు", nllb_code="tel_Telu"),
@@ -60,7 +59,7 @@ SUPPORTED_LANGUAGES_INFO: List[LanguageOption] = [
 
 # Comprehensive Agricultural & Farming Multilingual Dictionary
 # Format: { "canonical_key": { "en": "...", "kn": "...", "hi": "...", "te": "..." } }
-AGRICULTURAL_DICTIONARY: List[Dict[str, str]] = [
+AGRICULTURAL_DICTIONARY: list[dict[str, str]] = [
     # Crops
     {"en": "ragi", "kn": "ರಾಗಿ", "hi": "रागी", "te": "రాగి"},
     {"en": "finger millet", "kn": "ರಾಗಿ", "hi": "रागी", "te": "రాగి"},
@@ -82,7 +81,6 @@ AGRICULTURAL_DICTIONARY: List[Dict[str, str]] = [
     {"en": "banana", "kn": "ಬಾಳೆಹಣ್ಣು", "hi": "केला", "te": "అరటి"},
     {"en": "coffee", "kn": "ಕಾಫಿ", "hi": "कॉफी", "te": "కాఫీ"},
     {"en": "turmeric", "kn": "ಅರಿಶಿನ", "hi": "हल्दी", "te": "పసుపు"},
-
     # Plant Pathology & Diseases
     {"en": "blast disease", "kn": "ಬೆಂಕಿ ರೋಗ", "hi": "झुलसा रोग", "te": "అగ్గి తెగులు"},
     {"en": "leaf blast", "kn": "ಎಲೆ ಬೆಂಕಿ ರೋಗ", "hi": "पत्ती झुलसा", "te": "ఆకు అగ్గి తెగులు"},
@@ -96,11 +94,15 @@ AGRICULTURAL_DICTIONARY: List[Dict[str, str]] = [
     {"en": "wilt disease", "kn": "ಸೊರಗು ರೋಗ", "hi": "उकठा रोग", "te": "ఎండు తెగులు"},
     {"en": "stem rot", "kn": "ಕಾಂಡ ಕೊಳೆತ ರೋಗ", "hi": "तना सड़न", "te": "కాండం కుళ్లు తెగులు"},
     {"en": "root rot", "kn": "ಬೇರು ಕೊಳೆತ ರೋಗ", "hi": "जड़ सड़न", "te": "వేరు కుళ్లు తెగులు"},
-    {"en": "bacterial blight", "kn": "ಬ್ಯಾಕ್ಟೀರಿಯಲ್ ರೋಗ", "hi": "जीवाणु झुलसा", "te": "బాక్టీరియా ఎండు తెగులు"},
+    {
+        "en": "bacterial blight",
+        "kn": "ಬ್ಯಾಕ್ಟೀರಿಯಲ್ ರೋಗ",
+        "hi": "जीवाणु झुलसा",
+        "te": "బాక్టీరియా ఎండు తెగులు",
+    },
     {"en": "healthy crop", "kn": "ಆರೋಗ್ಯಕರ ಬೆಳೆ", "hi": "स्वस्थ फसल", "te": "ఆరోగ్యకరమైన పంట"},
     {"en": "healthy leaf", "kn": "ಆರೋಗ್ಯಕರ ಎಲೆ", "hi": "स्वस्थ पत्ता", "te": "ఆరోగ్యకరమైన ఆకు"},
     {"en": "pest attack", "kn": "ಕೀಟ ಬಾಧೆ", "hi": "कीट का प्रकोप", "te": "పురుగుల దాడి"},
-
     # Soil Types & Health
     {"en": "red soil", "kn": "ಕೆಂಪು ಮಣ್ಣು", "hi": "लाल मिट्टी", "te": "ఎర్ర నేల"},
     {"en": "black soil", "kn": "ಕಪ್ಪು ಮಣ್ಣು", "hi": "काली मिट्टी", "te": "నల్ల నేల"},
@@ -109,7 +111,6 @@ AGRICULTURAL_DICTIONARY: List[Dict[str, str]] = [
     {"en": "loamy soil", "kn": "ಗೋಡು ಮಣ್ಣು", "hi": "दोमट मिट्टी", "te": "వరిగ నేల"},
     {"en": "soil testing", "kn": "ಮಣ್ಣಿನ ಪರೀಕ್ಷೆ", "hi": "मृदा परीक्षण", "te": "నేల పరీక్ష"},
     {"en": "soil fertility", "kn": "ಮಣ್ಣಿನ ಫಲವತ್ತತೆ", "hi": "मिट्टी की उर्वरता", "te": "నేల సారం"},
-
     # Agricultural Inputs & Fertilizers
     {"en": "fertilizer", "kn": "ಗೊಬ್ಬರ", "hi": "खाद / उर्वरक", "te": "ఎరువు"},
     {"en": "chemical fertilizer", "kn": "ರಾಸಾಯನಿಕ ಗೊಬ್ಬರ", "hi": "रासायनिक खाद", "te": "రసాయన ఎరువు"},
@@ -124,7 +125,6 @@ AGRICULTURAL_DICTIONARY: List[Dict[str, str]] = [
     {"en": "bordeaux mixture", "kn": "ಬೋರ್ಡೋ ದ್ರಾವಣ", "hi": "बोर्डो मिश्रण", "te": "బోర్డో మిశ్రమం"},
     {"en": "neem oil", "kn": "ಬೇವಿನ ಎಣ್ಣೆ", "hi": "नीम का तेल", "te": "వేప నూనె"},
     {"en": "seed treatment", "kn": "ಬೀಜೋಪಚಾರ", "hi": "बीजोपचार", "te": "విత్తన శుద్ధి"},
-
     # Farm Operations & Irrigation
     {"en": "irrigation", "kn": "ನೀರಾವರಿ", "hi": "सिंचाई", "te": "నీటిపారుదల"},
     {"en": "drip irrigation", "kn": "ಹನಿ ನೀರಾವರಿ", "hi": "ड्रिप सिंचाई", "te": "బిందు సేద్యం"},
@@ -136,7 +136,6 @@ AGRICULTURAL_DICTIONARY: List[Dict[str, str]] = [
     {"en": "pruning", "kn": "ಕತ್ತರಿಸುವುದು", "hi": "छंटाई", "te": "కత్తిరింపు"},
     {"en": "yield", "kn": "ಇಳುವರಿ", "hi": "उपज", "te": "దిగుబడి"},
     {"en": "seeds", "kn": "ಬೀಜಗಳು", "hi": "बीज", "te": "విత్తనాలు"},
-
     # Weather Terms
     {"en": "weather", "kn": "ಹವಾಮಾನ", "hi": "मौसम", "te": "వాతావరణం"},
     {"en": "rainfall", "kn": "ಮಳೆ", "hi": "वर्षा / बारिश", "te": "వర్షపాతం"},
@@ -148,7 +147,6 @@ AGRICULTURAL_DICTIONARY: List[Dict[str, str]] = [
     {"en": "thunderstorm", "kn": "ಗುಡುಗು ಸಹಿತ ಮಳೆ", "hi": "आंधी-तूफान", "te": "ఉరుములతో కూడిన వర్షం"},
     {"en": "drought", "kn": "ಬರಗಾಲ", "hi": "सूखा", "te": "కరువు"},
     {"en": "frost", "kn": "ಹಿಮ", "hi": "पाला", "te": "మంచు"},
-
     # Common Farming Expressions & Conversational
     {"en": "hello", "kn": "ನಮಸ್ಕಾರ", "hi": "नमस्ते", "te": "నమస్కారం"},
     {"en": "namaste", "kn": "ನಮಸ್ಕಾರ", "hi": "नमस्ते", "te": "నమస్కారం"},
@@ -182,11 +180,9 @@ class TranslationService:
     """
 
     def __init__(self):
-        self._cache: Dict[Tuple[str, str, str], str] = {}
+        self._cache: dict[tuple[str, str, str], str] = {}
         # Pre-build inverted lookup table for instant exact-match mapping
-        self._lookup: Dict[str, Dict[str, Dict[str, str]]] = {
-            "en": {}, "kn": {}, "hi": {}, "te": {}
-        }
+        self._lookup: dict[str, dict[str, dict[str, str]]] = {"en": {}, "kn": {}, "hi": {}, "te": {}}
         self._build_lookup_tables()
 
     def _build_lookup_tables(self) -> None:
@@ -226,7 +222,7 @@ class TranslationService:
         """Returns metadata for all supported languages."""
         return SupportedLanguagesResponse(languages=SUPPORTED_LANGUAGES_INFO)
 
-    def _offline_dictionary_translate(self, text: str, src_lang: str, tgt_lang: str) -> Optional[str]:
+    def _offline_dictionary_translate(self, text: str, src_lang: str, tgt_lang: str) -> str | None:
         """
         Attempts direct match or token-replacement using the localized agricultural dictionary.
         Returns translated string or None if unmapped.
@@ -263,7 +259,7 @@ class TranslationService:
 
     _hf_available: bool = True
 
-    async def _call_hf_nllb(self, text: str, src_lang: str, tgt_lang: str) -> Optional[str]:
+    async def _call_hf_nllb(self, text: str, src_lang: str, tgt_lang: str) -> str | None:
         """
         Invokes Hugging Face translation model endpoint if HF_TOKEN is provided.
         Includes circuit-breaker pattern to avoid latency when offline.
@@ -274,35 +270,19 @@ class TranslationService:
         nllb_src = NLLB_LANGUAGE_MAP.get(src_lang, "eng_Latn")
         nllb_tgt = NLLB_LANGUAGE_MAP.get(tgt_lang, "kan_Knda")
 
-        model_id = settings.translation_fallback_model or "facebook/nllb-200-distilled-600M"
-        endpoint = f"https://api-inference.huggingface.co/models/{model_id}"
-        headers = {
-            "Authorization": f"Bearer {settings.hf_token}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "inputs": text,
-            "parameters": {
-                "src_lang": nllb_src,
-                "tgt_lang": nllb_tgt,
-            },
-        }
-
+        resp = await hf_client.post_model(
+            settings.translation_fallback_model,
+            json={"inputs": text, "parameters": {"src_lang": nllb_src, "tgt_lang": nllb_tgt}},
+            timeout=10.0,
+        )
+        if resp is None:
+            return None
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
-                response = await client.post(endpoint, json=payload, headers=headers)
-                if response.status_code == 200:
-                    data = response.json()
-                    if isinstance(data, list) and len(data) > 0 and "translation_text" in data[0]:
-                        return data[0]["translation_text"]
-                else:
-                    logger.warning(
-                        f"HF NLLB API returned HTTP {response.status_code}: {response.text[:200]}"
-                    )
-        except Exception as exc:
-            self._hf_available = False
-            logger.info(f"HF translation service offline/unreachable: {exc}. Switching to instant Indic dictionary engine.")
-
+            data = resp.json()
+        except ValueError:
+            return None
+        if isinstance(data, list) and data and "translation_text" in data[0]:
+            return data[0]["translation_text"]
         return None
 
     async def translate(
@@ -356,7 +336,7 @@ class TranslationService:
             )
 
         # 4. Attempt remote NLLB-200 if token configured
-        translated_text: Optional[str] = None
+        translated_text: str | None = None
         model_name = "agrisaarthi-indic-engine"
 
         translated_text = await self._call_hf_nllb(cleaned_text, resolved_src, target_language)
@@ -388,12 +368,12 @@ class TranslationService:
 
     async def translate_batch(
         self,
-        texts: List[str],
+        texts: list[str],
         target_language: str,
         source_language: str = "auto",
     ) -> BatchTranslationResponse:
         """Translates a collection of strings sequentially or in parallel."""
-        results: List[TranslationResponse] = []
+        results: list[TranslationResponse] = []
         for item in texts:
             res = await self.translate(
                 text=item,

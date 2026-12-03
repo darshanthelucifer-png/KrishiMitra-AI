@@ -13,10 +13,10 @@ Core Enhancements:
    - Primary: ai4bharat/indic-parler-tts with emotion caption prompt
    - Fallback: facebook/mms-tts-kan / hin / tel / eng
    - Emotion Preset Engine: picks fixed, culturally sensitive voice descriptions:
-     * reassuring_bad_news: Warm, gentle female voice for crop disease and pest alerts.
-     * cheerful_good_news: Cheerful, energetic female voice for good planting & bumper yield.
-     * urgent_alert: Calm, authoritative female voice for storm/frost & emergency warnings.
-     * informative_neutral: Friendly, steady female voice for standard agronomic guidance.
+     * reassuring: Warm, gentle female voice for crop disease and pest alerts.
+     * cheerful: Cheerful, energetic female voice for good planting & bumper yield.
+     * calm_clear: Calm, authoritative female voice for storm/frost & emergency warnings.
+     * calm_clear: Friendly, steady female voice for standard agronomic guidance.
    - Spoken answers kept concise (< 40 seconds / ~50 words); complete advisory stays on screen.
    - Content-addressable audio cache by hash(text + caption + language) to conserve quota.
    - Standards-compliant 16-bit 16kHz PCM WAV with warm acoustic tone for offline reliability.
@@ -24,11 +24,8 @@ Core Enhancements:
 """
 
 import base64
-import math
-import struct
-from typing import Optional, Tuple
-import httpx
 
+from app.ai import hf_client
 from app.ai.asr_normalizer import (
     extract_spoken_summary,
     get_audio_cache_key,
@@ -46,13 +43,16 @@ from app.core.logging import get_logger
 from app.schemas.chat import ChatRequest
 from app.schemas.voice import (
     TranscriptionResponse,
-    TTSRequest,
-    TTSResponse,
     VoiceQueryResponse,
 )
 from app.services.rag_service import RAGService
 
 logger = get_logger(__name__)
+
+
+class VoiceUnavailableError(RuntimeError):
+    """No speech model produced a result. Never replaced by fake audio or a fake transcript."""
+
 
 # Fallback MMS models for dialect checkpoints
 MMS_TTS_MODELS = {
@@ -64,14 +64,14 @@ MMS_TTS_MODELS = {
 
 # Recognized audio magic signatures
 AUDIO_MAGIC_SIGNATURES = [
-    b"RIFF",              # WAV
-    b"ID3",               # MP3 with ID3 tag
-    b"\xff\xfb",          # MP3 frame header
-    b"\xff\xf3",          # MP3 frame header
-    b"\xff\xf2",          # MP3 frame header
-    b"OggS",              # OGG / Opus
-    b"\x1a\x45\xdf\xa3",    # WebM / Matroska
-    b"ftyp",              # M4A / MP4
+    b"RIFF",  # WAV
+    b"ID3",  # MP3 with ID3 tag
+    b"\xff\xfb",  # MP3 frame header
+    b"\xff\xf3",  # MP3 frame header
+    b"\xff\xf2",  # MP3 frame header
+    b"OggS",  # OGG / Opus
+    b"\x1a\x45\xdf\xa3",  # WebM / Matroska
+    b"ftyp",  # M4A / MP4
 ]
 
 
@@ -121,49 +121,6 @@ def is_valid_audio(file_bytes: bytes) -> bool:
     return len(file_bytes) >= 32
 
 
-def generate_fallback_pcm_wav(
-    frequency_hz: float = 440.0,
-    duration_seconds: float = 0.5,
-) -> bytes:
-    """
-    Synthesizes a valid, standards-compliant 16-bit 16,000Hz mono PCM WAV file in memory.
-    Constructs the standard 44-byte RIFF/WAVE header followed by smoothly enveloped sine wave samples.
-    """
-    sample_rate = 16000
-    num_samples = int(sample_rate * duration_seconds)
-    bytes_per_sample = 2  # 16-bit
-    data_size = num_samples * bytes_per_sample
-    file_size = 36 + data_size
-
-    header = struct.pack(
-        "<4sI4s4sIHHIIHH4sI",
-        b"RIFF",
-        file_size,
-        b"WAVE",
-        b"fmt ",
-        16,
-        1,  # PCM
-        1,  # Mono
-        sample_rate,
-        sample_rate * bytes_per_sample,
-        bytes_per_sample,
-        16,
-        b"data",
-        data_size,
-    )
-
-    samples = bytearray()
-    for i in range(num_samples):
-        t = float(i) / sample_rate
-        envelope = min(1.0, i / (num_samples * 0.1)) * min(1.0, (num_samples - i) / (num_samples * 0.1))
-        amplitude = 0.3 * envelope
-        sample_val = int(amplitude * 32767.0 * math.sin(2.0 * math.pi * frequency_hz * t))
-        sample_val = max(-32768, min(32767, sample_val))
-        samples.extend(struct.pack("<h", sample_val))
-
-    return header + bytes(samples)
-
-
 class VoiceService:
     """
     Orchestrates Speech-to-Text (STT), Emotional Text-to-Speech (TTS),
@@ -182,16 +139,17 @@ class VoiceService:
         if not is_valid_audio(audio_bytes):
             raise ValueError("Uploaded file does not appear to be a valid audio format.")
 
-        raw_transcript: Optional[str] = None
+        raw_transcript: str | None = None
         model_used: str = settings.stt_model
         resolved_lang = "kn" if language_hint == "auto" else language_hint
 
         # 1. Attempt Hugging Face Space via gradio_client if configured
         if settings.stt_space_url:
             try:
-                from gradio_client import Client, handle_file
-                import tempfile
                 import os
+                import tempfile
+
+                from gradio_client import Client, handle_file
 
                 with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp_f:
                     tmp_f.write(audio_bytes)
@@ -215,39 +173,26 @@ class VoiceService:
                 logger.warning(f"STT HF Space execution failed: {exc}. Falling back to Inference API.")
 
         # 2. Attempt Hugging Face Inference API (Primary: indic-conformer, Fallback: whisper-large-v3)
-        if not raw_transcript and settings.hf_token:
-            for model_id in [settings.stt_model, settings.stt_fallback_model]:
-                endpoint = f"https://api-inference.huggingface.co/models/{model_id}"
-                headers = {
-                    "Authorization": f"Bearer {settings.hf_token}",
-                    "Content-Type": "audio/wav",
-                }
-                try:
-                    async with httpx.AsyncClient(timeout=15.0) as client:
-                        resp = await client.post(endpoint, content=audio_bytes, headers=headers)
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            text = data.get("text", "").strip() if isinstance(data, dict) else ""
-                            if text:
-                                raw_transcript = text
-                                model_used = model_id
-                                break
-                        else:
-                            logger.debug(f"STT model {model_id} responded HTTP {resp.status_code}: {resp.text[:120]}")
-                except Exception as exc:
-                    logger.debug(f"STT model {model_id} error: {exc}")
-
-        # 3. Graceful fallback when network is offline or no speech detected
-        # Return a re-prompt rather than a fake query, so the farmer knows to speak again.
         if not raw_transcript:
-            reprompt_msgs = {
-                "kn": "ಕ್ಷಮಿಸಿ, ನಿಮ್ಮ ಧ್ವನಿ ಸ್ಪಷ್ಟವಾಗಿ ಕೇಳಿಸಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೊಮ್ಮೆ ನಿಧಾನವಾಗಿ ಮಾತನಾಡಿ.",
-                "hi": "क्षमा करें, आपकी आवाज़ स्पष्ट नहीं सुनाई दी। कृपया धीरे और स्पष्ट रूप से दोबारा बोलें।",
-                "te": "క్షమించండి, మీ మాటలు స్పష్టంగా వినబడలేదు. దయచేసి మళ్ళీ నెమ్మదిగా మాట్లాడండి.",
-                "en": "Sorry, your voice was not captured clearly. Please speak slowly and try again.",
-            }
-            raw_transcript = reprompt_msgs.get(resolved_lang, reprompt_msgs["kn"])
-            model_used = "asr-reprompt-fallback"
+            for model_id in (settings.stt_model, settings.stt_fallback_model):
+                resp = await hf_client.post_model(
+                    model_id, content=audio_bytes, content_type="audio/wav", timeout=30.0
+                )
+                try:
+                    data = resp.json() if resp is not None else None
+                except ValueError:
+                    data = None
+                text = data.get("text", "").strip() if isinstance(data, dict) else ""
+                if text:
+                    raw_transcript, model_used = text, model_id
+                    break
+
+        if not raw_transcript:
+            raise VoiceUnavailableError("speech-to-text unavailable")
+        if language_hint == "auto":
+            from app.services.translation_service import translation_service
+
+            resolved_lang = translation_service.detect_language(raw_transcript)
 
         # 4. Post-ASR spelling cleanup step (strictly preserves facts)
         cleaned_transcript, was_modified = await normalize_asr_spelling_with_llm(
@@ -269,8 +214,8 @@ class VoiceService:
         text: str,
         language: str = "kn",
         speed: float = 1.0,
-        emotion: Optional[str] = None,
-        caption: Optional[str] = None,
+        emotion: str | None = None,
+        caption: str | None = None,
         use_cache: bool = True,
         spoken_summary: bool = True,
     ) -> SynthesisOutput:
@@ -309,13 +254,14 @@ class VoiceService:
                     spoken_text=spoken_text,
                 )
 
-        audio_bytes_out: Optional[bytes] = None
+        audio_bytes_out: bytes | None = None
         model_used: str = settings.tts_model
 
         # 4. Attempt Hugging Face Space for Indic Parler-TTS if configured
         if settings.tts_space_url:
             try:
                 from gradio_client import Client
+
                 token = settings.hf_token if settings.hf_token else None
                 client = Client(settings.tts_space_url, hf_token=token)
                 result_path = client.predict(
@@ -325,6 +271,7 @@ class VoiceService:
                 )
                 if result_path and isinstance(result_path, str):
                     from pathlib import Path
+
                     p = Path(result_path)
                     if p.exists():
                         audio_bytes_out = p.read_bytes()
@@ -333,50 +280,23 @@ class VoiceService:
                 logger.warning(f"TTS HF Space execution failed: {exc}. Falling back to Inference API.")
 
         # 5. Attempt Hugging Face Inference API (Primary: indic-parler-tts, Fallback: MMS-TTS)
-        if not audio_bytes_out and settings.hf_token:
-            # 5a. Try primary emotional Indic Parler-TTS with description prompt
-            primary_endpoint = f"https://api-inference.huggingface.co/models/{settings.tts_model}"
-            primary_payload = {
-                "inputs": spoken_text,
-                "parameters": {"description": chosen_caption},
-            }
-            headers = {
-                "Authorization": f"Bearer {settings.hf_token}",
-                "Content-Type": "application/json",
-            }
-
-            try:
-                async with httpx.AsyncClient(timeout=15.0) as client:
-                    resp = await client.post(primary_endpoint, json=primary_payload, headers=headers)
-                    if resp.status_code == 200 and len(resp.content) > 100:
-                        audio_bytes_out = resp.content
-                        model_used = settings.tts_model
-                    else:
-                        logger.debug(f"Indic Parler-TTS HTTP {resp.status_code}: {resp.text[:120]}")
-            except Exception as exc:
-                logger.debug(f"Indic Parler-TTS call failed: {exc}")
-
-            # 5b. Try fallback MMS-TTS model for the given language
-            if not audio_bytes_out:
-                fallback_model = MMS_TTS_MODELS.get(lang_code, settings.tts_fallback_model)
-                fallback_endpoint = f"https://api-inference.huggingface.co/models/{fallback_model}"
-                fallback_payload = {"inputs": spoken_text}
-                try:
-                    async with httpx.AsyncClient(timeout=15.0) as client:
-                        resp = await client.post(fallback_endpoint, json=fallback_payload, headers=headers)
-                        if resp.status_code == 200 and len(resp.content) > 100:
-                            audio_bytes_out = resp.content
-                            model_used = fallback_model
-                        else:
-                            logger.debug(f"MMS-TTS HTTP {resp.status_code}: {resp.text[:120]}")
-                except Exception as exc:
-                    logger.debug(f"MMS-TTS call failed: {exc}")
-
-        # 6. Resilient Binary PCM WAV generation fallback (smooth acoustic sine wave)
         if not audio_bytes_out:
-            freq = 440.0 if lang_code == "kn" else 523.25
-            audio_bytes_out = generate_fallback_pcm_wav(frequency_hz=freq, duration_seconds=0.6)
-            model_used = f"{settings.tts_fallback_model}-pcm-engine"
+            resp = await hf_client.post_model(
+                settings.tts_model,
+                json={"inputs": spoken_text, "parameters": {"description": chosen_caption}},
+                timeout=30.0,
+            )
+            if resp is not None and len(resp.content) > 100:
+                audio_bytes_out, model_used = resp.content, settings.tts_model
+
+        if not audio_bytes_out:
+            fallback_model = MMS_TTS_MODELS.get(lang_code, settings.tts_fallback_model)
+            resp = await hf_client.post_model(fallback_model, json={"inputs": spoken_text}, timeout=30.0)
+            if resp is not None and len(resp.content) > 100:
+                audio_bytes_out, model_used = resp.content, fallback_model
+
+        if not audio_bytes_out:
+            raise VoiceUnavailableError("text-to-speech unavailable")
 
         # 7. Save generated audio to cache
         save_cached_audio(cache_key, audio_bytes_out)
@@ -410,37 +330,36 @@ class VoiceService:
         )
 
         # Step 2: Answer via Grounded Multilingual RAG
-        rag_request = ChatRequest(
-            query=stt_result.text,
-            language=stt_result.language,  # type: ignore
-            n_results=2,
+        answer_lang = language_hint if language_hint != "auto" else stt_result.language
+        rag_result = await RAGService.answer(
+            ChatRequest(query=stt_result.text, language=answer_lang, n_results=3)
         )
-        rag_result = await RAGService.answer(rag_request)
 
         # Step 3: Classify Emotion & Synthesize Emotional Speech
-        synthesis_output = await self.synthesize_speech(
-            text=rag_result.answer,
-            language=stt_result.language,
-            spoken_summary=True,
-        )
-
-        audio_b64 = base64.b64encode(synthesis_output.audio_bytes).decode("utf-8")
+        # TTS speaks the language the answer is actually written in (not the STT guess).
+        try:
+            synthesis_output = await self.synthesize_speech(
+                text=rag_result.answer, language=rag_result.language, spoken_summary=True
+            )
+            audio_b64 = base64.b64encode(synthesis_output.audio_bytes).decode("utf-8")
+        except VoiceUnavailableError:
+            synthesis_output, audio_b64 = None, None  # text answer still returned
 
         return VoiceQueryResponse(
             transcription=stt_result.text,
             raw_transcription=stt_result.raw_text,
             was_cleaned=stt_result.was_cleaned,
-            language=stt_result.language,
+            language=rag_result.language,
             answer=rag_result.answer,
-            spoken_summary=synthesis_output.spoken_text,
-            emotion=synthesis_output.emotion,
-            caption=synthesis_output.caption,
+            spoken_summary=synthesis_output.spoken_text if synthesis_output else "",
+            emotion=synthesis_output.emotion if synthesis_output else "",
+            caption=synthesis_output.caption if synthesis_output else "",
             citations=[c.model_dump() for c in rag_result.citations],
             sources_found=rag_result.sources_found,
             audio_base64=audio_b64,
-            cached=synthesis_output.cached,
+            cached=synthesis_output.cached if synthesis_output else False,
             model_stt=stt_result.model,
-            model_tts=synthesis_output.model_name,
+            model_tts=synthesis_output.model_name if synthesis_output else "unavailable",
         )
 
 

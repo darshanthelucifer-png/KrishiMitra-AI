@@ -8,7 +8,7 @@ Validates field leaf photos before AI processing:
 """
 
 import io
-from typing import Optional, Tuple
+
 from PIL import Image, ImageFilter, ImageStat
 
 from app.core.logging import get_logger

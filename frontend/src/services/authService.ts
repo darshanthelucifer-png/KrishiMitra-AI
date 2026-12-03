@@ -1,20 +1,16 @@
-import { api, TOKEN_STORAGE_KEY } from './api';
+import { api, clearTokens, storeTokens, TOKEN_STORAGE_KEY } from './api';
 import type { AuthTokens, User } from '../types';
 
 export const authService = {
   async register(phone: string, password: string): Promise<AuthTokens> {
     const data = await api.post<AuthTokens>('/auth/register', { phone, password });
-    if (data.access_token) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, data.access_token);
-    }
+    if (data.access_token) storeTokens(data.access_token, data.refresh_token);
     return data;
   },
 
   async login(phone: string, password: string): Promise<AuthTokens> {
     const data = await api.post<AuthTokens>('/auth/login', { phone, password });
-    if (data.access_token) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, data.access_token);
-    }
+    if (data.access_token) storeTokens(data.access_token, data.refresh_token);
     return data;
   },
 
@@ -23,7 +19,7 @@ export const authService = {
   },
 
   logout(): void {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    clearTokens();
   },
 
   getStoredToken(): string | null {

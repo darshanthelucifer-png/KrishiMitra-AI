@@ -28,48 +28,136 @@ sys.path.insert(0, str(backend_dir))
 
 from app.ai.asr_normalizer import (
     extract_spoken_summary,
-    get_audio_cache_key,
     normalize_asr_spelling,
 )
-from app.ai.emotion import EMOTION_PRESETS, classify_emotion_preset
-from app.services.voice_service import generate_fallback_pcm_wav, voice_service
+from app.ai.emotion import classify_emotion_preset
+from app.services.voice_service import voice_service
 
 BENCHMARK_SCENARIOS = [
-    # Bad News (Crop disease / pest / damage) -> reassuring_bad_news
-    {"text": "ಟೊಮೇಟೊ ಬೆಳೆಯಲ್ಲಿ ಕೊಳೆ ರೋಗ ಮತ್ತು ಎಲೆಚುಕ್ಕೆ ತೀವ್ರವಾಗಿ ಹರಡುತ್ತಿದೆ.", "expected": "reassuring_bad_news", "lang": "kn"},
-    {"text": "ರಾಗಿ ಗಿಡಗಳಲ್ಲಿ ಕೀಟಬಾಧೆ ಹಾಗೂ ಕಾಂಡಕೊರಕ ಹುಳು ಕಂಡುಬಂದಿದೆ.", "expected": "reassuring_bad_news", "lang": "kn"},
-    {"text": "ಭತ್ತದ ಬೆಳೆಯಲ್ಲಿ ಬೆಂಕಿ ರೋಗದಿಂದ ಎಲೆಗಳು ಒಣಗುತ್ತಿವೆ.", "expected": "reassuring_bad_news", "lang": "kn"},
-    {"text": "ಟೊಮೇಟೊ ಹಣ್ಣುಗಳಲ್ಲಿ ಕೊಳೆತ ಮತ್ತು ನಷ್ಟ ಉಂಟಾಗಿದೆ.", "expected": "reassuring_bad_news", "lang": "kn"},
-    {"text": "Severe fungal blast disease and stem borer spotted in paddy field.", "expected": "reassuring_bad_news", "lang": "en"},
-    {"text": "Foliage wilt and bacterial leaf spot damaging tomato crop.", "expected": "reassuring_bad_news", "lang": "en"},
-
-    # Good News (Bumper yield / healthy / optimal) -> cheerful_good_news
-    {"text": "ರಾಗಿ ಬೆಳೆ ಸಂಪೂರ್ಣ ಆರೋಗ್ಯಕರವಾಗಿದ್ದು ಸಮೃದ್ಧ ಇಳುವರಿ ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ.", "expected": "cheerful_good_news", "lang": "kn"},
-    {"text": "ಮಣ್ಣಿನ ಫಲವತ್ತತೆ ಉತ್ತಮವಾಗಿದ್ದು ಈ ಋತುವಿನಲ್ಲಿ ಹೆಚ್ಚಿನ ಲಾಭ ಸಿಗಲಿದೆ.", "expected": "cheerful_good_news", "lang": "kn"},
-    {"text": "ಟೊಮೇಟೊ ಸಸಿಗಳು ಉತ್ತಮವಾಗಿ ಚಿಗುರೊಡೆದು ಆರೋಗ್ಯಕರ ಬೆಳವಣಿಗೆ ಹೊಂದಿವೆ.", "expected": "cheerful_good_news", "lang": "kn"},
-    {"text": "High crop yield and optimal soil moisture detected for sowing.", "expected": "cheerful_good_news", "lang": "en"},
-    {"text": "Healthy tomato plants flourishing with excellent harvest potential.", "expected": "cheerful_good_news", "lang": "en"},
-
-    # Urgent Alert (Storm / frost / flood / pesticide caution) -> urgent_alert
-    {"text": "ಮುಂದಿನ ೨೪ ಗಂಟೆಗಳಲ್ಲಿ ಭಾರಿ ಮಳೆ ಮತ್ತು ಚಂಡಮಾರುತದ ಎಚ್ಚರಿಕೆ ನೀಡಲಾಗಿದೆ.", "expected": "urgent_alert", "lang": "kn"},
-    {"text": "ತೀವ್ರ ಪ್ರವಾಹ ಮತ್ತು ಬಿರುಗಾಳಿ ಉಂಟಾಗುವ ಸಾಧ್ಯತೆ ಇದೆ, ಜಾಗರೂಕರಾಗಿರಿ.", "expected": "urgent_alert", "lang": "kn"},
-    {"text": "Severe cyclone and heavy rain alert issued for coastal belt.", "expected": "urgent_alert", "lang": "en"},
-    {"text": "Emergency warning: pesticide toxicity hazard and immediate flash flood.", "expected": "urgent_alert", "lang": "en"},
-
-    # Informative Neutral (General guidance / spacing / fertilizer schedules) -> informative_neutral
-    {"text": "ರಾಗಿ ಬಿತ್ತನೆಗೆ ಶಿಫಾರಸು ಮಾಡಲಾದ ಸಾಲಿನ ಅಂತರ ಎಷ್ಟು ಇರಬೇಕು?", "expected": "informative_neutral", "lang": "kn"},
-    {"text": "ಟೊಮೇಟೊ ಸಸಿ ನಾಟಿಗೆ ಸರಿಯಾದ ಸಮಯ ಮತ್ತು ವಿಧಾನ ತಿಳಿಸಿ.", "expected": "informative_neutral", "lang": "kn"},
-    {"text": "ಸಾವಯವ ಗೊಬ್ಬರ ಮತ್ತು ಎರೆಹುಳು ಗೊಬ್ಬರ ಹಾಕುವ ವಿಧಾನ ತಿಳಿಸಿ.", "expected": "informative_neutral", "lang": "kn"},
-    {"text": "What is the recommended seed rate and row spacing for ragi?", "expected": "informative_neutral", "lang": "en"},
-    {"text": "How many days after transplantation should fertilizer be applied?", "expected": "informative_neutral", "lang": "en"},
+    # Bad News (Crop disease / pest / damage) -> reassuring
+    {
+        "text": "ಟೊಮೇಟೊ ಬೆಳೆಯಲ್ಲಿ ಕೊಳೆ ರೋಗ ಮತ್ತು ಎಲೆಚುಕ್ಕೆ ತೀವ್ರವಾಗಿ ಹರಡುತ್ತಿದೆ.",
+        "expected": "reassuring",
+        "lang": "kn",
+    },
+    {
+        "text": "ರಾಗಿ ಗಿಡಗಳಲ್ಲಿ ಕೀಟಬಾಧೆ ಹಾಗೂ ಕಾಂಡಕೊರಕ ಹುಳು ಕಂಡುಬಂದಿದೆ.",
+        "expected": "reassuring",
+        "lang": "kn",
+    },
+    {
+        "text": "ಭತ್ತದ ಬೆಳೆಯಲ್ಲಿ ಬೆಂಕಿ ರೋಗದಿಂದ ಎಲೆಗಳು ಒಣಗುತ್ತಿವೆ.",
+        "expected": "reassuring",
+        "lang": "kn",
+    },
+    {
+        "text": "ಟೊಮೇಟೊ ಹಣ್ಣುಗಳಲ್ಲಿ ಕೊಳೆತ ಮತ್ತು ನಷ್ಟ ಉಂಟಾಗಿದೆ.",
+        "expected": "reassuring",
+        "lang": "kn",
+    },
+    {
+        "text": "Severe fungal blast disease and stem borer spotted in paddy field.",
+        "expected": "reassuring",
+        "lang": "en",
+    },
+    {
+        "text": "Foliage wilt and bacterial leaf spot damaging tomato crop.",
+        "expected": "reassuring",
+        "lang": "en",
+    },
+    # Good News (Bumper yield / healthy / optimal) -> cheerful
+    {
+        "text": "ರಾಗಿ ಬೆಳೆ ಸಂಪೂರ್ಣ ಆರೋಗ್ಯಕರವಾಗಿದ್ದು ಸಮೃದ್ಧ ಇಳುವರಿ ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ.",
+        "expected": "cheerful",
+        "lang": "kn",
+    },
+    {
+        "text": "ಮಣ್ಣಿನ ಫಲವತ್ತತೆ ಉತ್ತಮವಾಗಿದ್ದು ಈ ಋತುವಿನಲ್ಲಿ ಹೆಚ್ಚಿನ ಲಾಭ ಸಿಗಲಿದೆ.",
+        "expected": "cheerful",
+        "lang": "kn",
+    },
+    {
+        "text": "ಟೊಮೇಟೊ ಸಸಿಗಳು ಉತ್ತಮವಾಗಿ ಚಿಗುರೊಡೆದು ಆರೋಗ್ಯಕರ ಬೆಳವಣಿಗೆ ಹೊಂದಿವೆ.",
+        "expected": "cheerful",
+        "lang": "kn",
+    },
+    {
+        "text": "High crop yield and optimal soil moisture detected for sowing.",
+        "expected": "cheerful",
+        "lang": "en",
+    },
+    {
+        "text": "Healthy tomato plants flourishing with excellent harvest potential.",
+        "expected": "cheerful",
+        "lang": "en",
+    },
+    # Urgent Alert (Storm / frost / flood / pesticide caution) -> calm_clear
+    {
+        "text": "ಮುಂದಿನ ೨೪ ಗಂಟೆಗಳಲ್ಲಿ ಭಾರಿ ಮಳೆ ಮತ್ತು ಚಂಡಮಾರುತದ ಎಚ್ಚರಿಕೆ ನೀಡಲಾಗಿದೆ.",
+        "expected": "calm_clear",
+        "lang": "kn",
+    },
+    {
+        "text": "ತೀವ್ರ ಪ್ರವಾಹ ಮತ್ತು ಬಿರುಗಾಳಿ ಉಂಟಾಗುವ ಸಾಧ್ಯತೆ ಇದೆ, ಜಾಗರೂಕರಾಗಿರಿ.",
+        "expected": "calm_clear",
+        "lang": "kn",
+    },
+    {
+        "text": "Severe cyclone and heavy rain alert issued for coastal belt.",
+        "expected": "calm_clear",
+        "lang": "en",
+    },
+    {
+        "text": "Emergency warning: pesticide toxicity hazard and immediate flash flood.",
+        "expected": "calm_clear",
+        "lang": "en",
+    },
+    # Informative Neutral (General guidance / spacing / fertilizer schedules) -> calm_clear
+    {
+        "text": "ರಾಗಿ ಬಿತ್ತನೆಗೆ ಶಿಫಾರಸು ಮಾಡಲಾದ ಸಾಲಿನ ಅಂತರ ಎಷ್ಟು ಇರಬೇಕು?",
+        "expected": "calm_clear",
+        "lang": "kn",
+    },
+    {
+        "text": "ಟೊಮೇಟೊ ಸಸಿ ನಾಟಿಗೆ ಸರಿಯಾದ ಸಮಯ ಮತ್ತು ವಿಧಾನ ತಿಳಿಸಿ.",
+        "expected": "calm_clear",
+        "lang": "kn",
+    },
+    {
+        "text": "ಸಾವಯವ ಗೊಬ್ಬರ ಮತ್ತು ಎರೆಹುಳು ಗೊಬ್ಬರ ಹಾಕುವ ವಿಧಾನ ತಿಳಿಸಿ.",
+        "expected": "calm_clear",
+        "lang": "kn",
+    },
+    {
+        "text": "What is the recommended seed rate and row spacing for ragi?",
+        "expected": "calm_clear",
+        "lang": "en",
+    },
+    {
+        "text": "How many days after transplantation should fertilizer be applied?",
+        "expected": "calm_clear",
+        "lang": "en",
+    },
 ]
 
 ASR_TEST_CASES = [
     {"input": "ಟೊಮಾಟೊ ರೊಗ ನಿಯಂತ್ರಣ ಹೇಗೆ", "expected_sub": ["ಟೊಮೇಟೊ", "ರೋಗ"], "lang": "kn"},
     {"input": "ರಾಗಿ ಬೆಳೆಯಲ್ಲಿ ಕೀಟಬಾದೆ ಮತ್ತು ಬುದಿ ರೋಗ", "expected_sub": ["ಕೀಟಬಾಧೆ", "ಬೂದಿ ರೋಗ"], "lang": "kn"},
-    {"input": "ಅಡಕೆ ಮರಗಳಿಗೆ ಕೊಳೇ ರೋಗ ಔಷಧ ಸಿಂಪಡಣೆ", "expected_sub": ["ಅಡಿಕೆ", "ಕೊಳೆ ರೋಗ", "ಔಷಧ"], "lang": "kn"},
-    {"input": "spray neem oil for tomoto dieases and pestiside", "expected_sub": ["tomato", "disease", "pesticide"], "lang": "en"},
-    {"input": "best fertelizer and fungiside for potato blight", "expected_sub": ["fertilizer", "fungicide"], "lang": "en"},
+    {
+        "input": "ಅಡಕೆ ಮರಗಳಿಗೆ ಕೊಳೇ ರೋಗ ಔಷಧ ಸಿಂಪಡಣೆ",
+        "expected_sub": ["ಅಡಿಕೆ", "ಕೊಳೆ ರೋಗ", "ಔಷಧ"],
+        "lang": "kn",
+    },
+    {
+        "input": "spray neem oil for tomoto dieases and pestiside",
+        "expected_sub": ["tomato", "disease", "pesticide"],
+        "lang": "en",
+    },
+    {
+        "input": "best fertelizer and fungiside for potato blight",
+        "expected_sub": ["fertilizer", "fungicide"],
+        "lang": "en",
+    },
 ]
 
 

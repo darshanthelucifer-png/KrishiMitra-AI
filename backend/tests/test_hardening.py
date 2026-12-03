@@ -7,11 +7,10 @@ Automated unit tests for Phase B Backend Hardening:
 5. App identity header verification
 """
 
-import io
 from fastapi.testclient import TestClient
+
 from app.core.config import settings
-from app.core.security import create_access_token, create_refresh_token, decode_token
-from app.main import app
+from app.core.security import decode_token
 
 
 def test_token_expiry_and_refresh_flow(client: TestClient):
@@ -24,12 +23,12 @@ def test_token_expiry_and_refresh_flow(client: TestClient):
     data = reg_res.json()
     assert "access_token" in data
     assert "refresh_token" in data
-    assert data["expires_in"] == 3600  # 60 minutes in seconds
+    assert data["expires_in"] == 1800  # 30-minute access token
 
     # Verify token payload
     access_payload = decode_token(data["access_token"])
     assert access_payload["type"] == "access"
-    
+
     refresh_payload = decode_token(data["refresh_token"])
     assert refresh_payload["type"] == "refresh"
 
@@ -100,7 +99,7 @@ def test_app_identity_verification_enforcement(client: TestClient):
         # Request without header -> 403 Forbidden
         res_no_key = client.get("/api/v1/farmer/profile")
         assert res_no_key.status_code == 403
-        assert "Invalid or missing App Client Key" in res_no_key.json()["detail"]
+        assert res_no_key.json()["detail"] == "Forbidden."
 
         # Request with invalid key -> 403 Forbidden
         res_wrong_key = client.get(

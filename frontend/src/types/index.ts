@@ -3,6 +3,7 @@ export type Language = 'kn' | 'hi' | 'te' | 'en';
 export interface User {
   id: number;
   phone: string;
+  language?: Language;
   created_at: string;
 }
 
@@ -35,7 +36,9 @@ export interface FarmerUpdate {
 
 export interface AuthTokens {
   access_token: string;
+  refresh_token?: string | null;
   token_type: string;
+  expires_in?: number;
 }
 
 export interface AuthContextType {

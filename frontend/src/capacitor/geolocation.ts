@@ -47,7 +47,7 @@ export async function getCurrentCoordinates(): Promise<GeoCoordinates> {
       {
         enableHighAccuracy: true,
         timeout: 10000,
-      }
+      },
     );
   });
 }

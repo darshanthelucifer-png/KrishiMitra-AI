@@ -1,10 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { User, MapPin, Phone, Trash2, Edit3, Plus, CheckCircle2, AlertCircle, Navigation } from 'lucide-react';
+import {
+  User,
+  MapPin,
+  Phone,
+  Trash2,
+  Edit3,
+  Plus,
+  CheckCircle2,
+  AlertCircle,
+  Navigation,
+} from 'lucide-react';
 import { farmerService } from '../services/farmerService';
 import { getCurrentCoordinates } from '../capacitor/geolocation';
 import { useAuth } from '../hooks/useAuth';
 import { translations } from '../utils/translations';
 import type { Farmer, FarmerCreate } from '../types';
+import { friendlyError } from '../utils/errors';
 
 export const Profile: React.FC = () => {
   const { language, user, isAuthenticated } = useAuth();
@@ -31,7 +42,7 @@ export const Profile: React.FC = () => {
       const list = await farmerService.listFarmers();
       setFarmers(list);
     } catch (err: any) {
-      setError(err.message || 'Failed to fetch farmer profiles.');
+      setError(friendlyError(err, language));
     } finally {
       setLoading(false);
     }
@@ -89,7 +100,7 @@ export const Profile: React.FC = () => {
       fetchFarmers();
       setTimeout(() => setSuccess(null), 3500);
     } catch (err: any) {
-      setError(err.message || 'Failed to save farmer profile.');
+      setError(friendlyError(err, language));
     }
   };
 
@@ -111,7 +122,7 @@ export const Profile: React.FC = () => {
       setSuccess('Farmer profile removed.');
       setTimeout(() => setSuccess(null), 3000);
     } catch (err: any) {
-      setError(err.message || 'Failed to delete farmer.');
+      setError(friendlyError(err, language));
     }
   };
 
@@ -264,9 +275,7 @@ export const Profile: React.FC = () => {
         </h3>
 
         {loading ? (
-          <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>
-            {t.loading}
-          </div>
+          <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>{t.loading}</div>
         ) : farmers.length === 0 ? (
           <div className="card" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
             <User size={36} style={{ margin: '0 auto 12px', opacity: 0.4 }} />
@@ -286,7 +295,15 @@ export const Profile: React.FC = () => {
                       )}
                     </div>
 
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', fontSize: '0.88rem', color: 'var(--text-muted)' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '16px',
+                        fontSize: '0.88rem',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
                       <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <Phone size={14} /> {f.phone}
                       </span>

@@ -12,28 +12,27 @@ Phase 4 Pipeline:
 6. Photorealistic simulation rendered separately from engineering blueprint.
 """
 
-from typing import Dict, Any, List, Tuple, Optional
+import base64
 import io
 import math
-import base64
 from datetime import datetime
-from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
+from typing import Any
 
-from app.core.config import settings
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+
 from app.core.logging import get_logger
-from app.services.weather_service import WeatherService
-from app.services.product_service import ProductService
-from app.services.soilgrids_service import SoilGridsService
-from app.services.blueprint_generator import BlueprintGenerator
 from app.schemas.land import (
-    VisualSoilEstimate,
-    SoilGridsData,
     ClimateContext,
-    SoilRemedy,
     CropPlanRecommendation,
     FarmBlueprint,
-    LandAnalysisResponse,
+    SoilGridsData,
+    SoilRemedy,
+    VisualSoilEstimate,
 )
+from app.services.blueprint_generator import BlueprintGenerator
+from app.services.product_service import ProductService
+from app.services.soilgrids_service import SoilGridsService
+from app.services.weather_service import WeatherService
 
 logger = get_logger(__name__)
 
@@ -63,7 +62,7 @@ SOIL_CATALOG = {
                 "spacing": "30 cm × 10 cm",
                 "est_profit": "₹38,000 - ₹52,000 / Acre",
                 "crop_color": (34, 139, 34),
-                "pattern": "millet_stalks"
+                "pattern": "millet_stalks",
             },
             {
                 "crop": "Groundnut (KCG-6 / TMV-2)",
@@ -76,7 +75,7 @@ SOIL_CATALOG = {
                 "spacing": "30 cm × 15 cm",
                 "est_profit": "₹45,000 - ₹62,000 / Acre",
                 "crop_color": (46, 160, 67),
-                "pattern": "bush_canopy"
+                "pattern": "bush_canopy",
             },
             {
                 "crop": "Pigeon Pea / Red Gram (BRG-2)",
@@ -89,9 +88,9 @@ SOIL_CATALOG = {
                 "spacing": "90 cm × 30 cm",
                 "est_profit": "₹42,000 - ₹58,000 / Acre",
                 "crop_color": (30, 120, 45),
-                "pattern": "tall_shrub"
-            }
-        ]
+                "pattern": "tall_shrub",
+            },
+        ],
     },
     "black_cotton": {
         "type": "Deep Black Cotton Soil",
@@ -116,7 +115,7 @@ SOIL_CATALOG = {
                 "spacing": "90 cm × 60 cm",
                 "est_profit": "₹55,000 - ₹75,000 / Acre",
                 "crop_color": (40, 145, 55),
-                "pattern": "cotton_shrub"
+                "pattern": "cotton_shrub",
             },
             {
                 "crop": "Bengal Gram / Chickpea (JG-11)",
@@ -129,7 +128,7 @@ SOIL_CATALOG = {
                 "spacing": "30 cm × 10 cm",
                 "est_profit": "₹36,000 - ₹48,000 / Acre",
                 "crop_color": (50, 150, 60),
-                "pattern": "bush_canopy"
+                "pattern": "bush_canopy",
             },
             {
                 "crop": "Sunflower (KBSH-53)",
@@ -142,9 +141,9 @@ SOIL_CATALOG = {
                 "spacing": "60 cm × 30 cm",
                 "est_profit": "₹32,000 - ₹45,000 / Acre",
                 "crop_color": (55, 165, 45),
-                "pattern": "sunflower"
-            }
-        ]
+                "pattern": "sunflower",
+            },
+        ],
     },
     "alluvial_loam": {
         "type": "Alluvial Sandy Loam",
@@ -169,7 +168,7 @@ SOIL_CATALOG = {
                 "spacing": "25 cm × 25 cm",
                 "est_profit": "₹48,000 - ₹68,000 / Acre",
                 "crop_color": (60, 175, 45),
-                "pattern": "paddy_tufts"
+                "pattern": "paddy_tufts",
             },
             {
                 "crop": "Maize (Hybrid CP-818)",
@@ -182,7 +181,7 @@ SOIL_CATALOG = {
                 "spacing": "60 cm × 20 cm",
                 "est_profit": "₹35,000 - ₹50,000 / Acre",
                 "crop_color": (45, 155, 40),
-                "pattern": "millet_stalks"
+                "pattern": "millet_stalks",
             },
             {
                 "crop": "Chilli / Vegetables (Byadgi / Hybrid)",
@@ -195,10 +194,10 @@ SOIL_CATALOG = {
                 "spacing": "60 cm × 45 cm",
                 "est_profit": "₹70,000 - ₹1,10,000 / Acre",
                 "crop_color": (35, 140, 50),
-                "pattern": "bush_canopy"
-            }
-        ]
-    }
+                "pattern": "bush_canopy",
+            },
+        ],
+    },
 }
 
 
@@ -217,7 +216,7 @@ class LandVisualizerService:
         plot_shape: str = "rectangular",
         water_source: str = "borewell",
         season: str = "auto",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Full Phase 4 Pipeline:
         1. Soil computer vision analysis (labeled as estimate with lab test recommendation).
@@ -234,20 +233,23 @@ class LandVisualizerService:
 
         # 2. Query real soil data from ISRIC SoilGrids 2.0
         soil_data: SoilGridsData = await SoilGridsService.get_soil_properties(
-            latitude=latitude,
-            longitude=longitude
+            latitude=latitude, longitude=longitude
         )
 
         # 3. Hyperlocal weather retrieval & season determination
         try:
             import asyncio
+
             weather = await asyncio.wait_for(
-                WeatherService.get_forecast(latitude=latitude, longitude=longitude),
-                timeout=3.5
+                WeatherService.get_forecast(latitude=latitude, longitude=longitude), timeout=3.5
             )
             temp = weather.current.temperature
             humidity = weather.current.humidity
-            precip_prob = weather.daily.precipitation_probability_max[0] if weather.daily.precipitation_probability_max else 15
+            precip_prob = (
+                weather.daily.precipitation_probability_max[0]
+                if weather.daily.precipitation_probability_max
+                else 15
+            )
             location_name = weather.location_name or "Karnataka Agricultural Zone"
         except Exception as w_err:
             logger.warning(f"Weather lookup fallback: {w_err}")
@@ -274,7 +276,7 @@ class LandVisualizerService:
             temperature_range=f"{max(14.0, temp - 4.0):.1f}°C - {temp + 4.0:.1f}°C",
             annual_rainfall_mm=850.0 if "karnataka" in location_name.lower() else 920.0,
             rainfall_trend="Normal Monsoon Seasonal Flow",
-            source="Open-Meteo Climate & Weather API"
+            source="Open-Meteo Climate & Weather API",
         )
 
         # 4. Generate corrective agronomic soil remedies
@@ -282,15 +284,14 @@ class LandVisualizerService:
 
         # 5. Formulate ranked crop recommendations
         ranked_crops = cls._generate_ranked_crops(
-            soil_data=soil_data,
-            climate=climate_ctx,
-            water_source=water_source,
-            language=language
+            soil_data=soil_data, climate=climate_ctx, water_source=water_source, language=language
         )
 
         # Active crop for visual simulation
         recommended_crops_legacy = soil_profile["crops"]
-        active_crop_legacy = recommended_crops_legacy[min(selected_crop_idx, len(recommended_crops_legacy) - 1)]
+        active_crop_legacy = recommended_crops_legacy[
+            min(selected_crop_idx, len(recommended_crops_legacy) - 1)
+        ]
         primary_crop_name = ranked_crops[0].crop if ranked_crops else active_crop_legacy["crop"]
         secondary_crop_name = ranked_crops[1].crop if len(ranked_crops) > 1 else "Red Gram / Pigeon Pea"
 
@@ -301,7 +302,7 @@ class LandVisualizerService:
             water_source=water_source,
             primary_crop=primary_crop_name,
             secondary_crop=secondary_crop_name,
-            language=language
+            language=language,
         )
 
         # 7. Generate photo-realistic simulated 'Cultivated Land' image (Decorative simulation)
@@ -309,9 +310,7 @@ class LandVisualizerService:
 
         # 8. Retrieve certified seed & soil fertilizer product recommendations
         recommended_products = ProductService.get_recommendations_for_condition(
-            condition_key=f"soil {active_crop_legacy['crop']} organic fertilizer",
-            language=language,
-            limit=3
+            condition_key=f"soil {active_crop_legacy['crop']} organic fertilizer", language=language, limit=3
         )
 
         # Localized soil name and drainage
@@ -323,20 +322,20 @@ class LandVisualizerService:
             "ಭೂಮಿಯ ಆಯಾಮಗಳನ್ನು ಸಮತಟ್ಟಾದ ಕೃಷಿ ಕ್ಷೇತ್ರದ ಸರಾಸರಿ ಅನುಪಾತದೊಂದಿಗೆ ಲೆಕ್ಕಹಾಕಲಾಗಿದೆ (Calculated using standard metric farm parcels).",
             "ಬೆಳೆ ಇಳುವರಿ ಮತ್ತು ಲಾಭದ ಅಂದಾಜನ್ನು ಶಿಫಾರಸು ಮಾಡಿದ ಕೃಷಿ ಪದ್ಧತಿಗಳ (RPP) ಆಧಾರದ ಮೇಲೆ ನೀಡಲಾಗಿದೆ.",
             "ISRIC SoilGrids ಮಣ್ಣಿನ ಭೌತಿಕ ದತ್ತಾಂಶವು 0-30 ಸೆಂ.ಮೀ ಕೃಷಿ ಮೇಲ್ಮಣ್ಣಿನ ಮಾದರಿಯನ್ನು ಆಧರಿಸಿದೆ.",
-            "ಹನಿ ನೀರಾವರಿ ಪೈಪ್‌ಲೈನ್ ಮತ್ತು ಬದುವಿನ ಮರಗಳನ್ನು ಸ್ಥಳೀಯ ಇಳಿಜಾರು ಮತ್ತು ನೀರು ನಿರ್ವಹಣೆಗೆ ಅನುಗುಣವಾಗಿ ವಿನ್ಯಾಸಗೊಳಿಸಲಾಗಿದೆ."
+            "ಹನಿ ನೀರಾವರಿ ಪೈಪ್‌ಲೈನ್ ಮತ್ತು ಬದುವಿನ ಮರಗಳನ್ನು ಸ್ಥಳೀಯ ಇಳಿಜಾರು ಮತ್ತು ನೀರು ನಿರ್ವಹಣೆಗೆ ಅನುಗುಣವಾಗಿ ವಿನ್ಯಾಸಗೊಳಿಸಲಾಗಿದೆ.",
         ]
         sources_cited = [
             "ISRIC World Soil Information - SoilGrids 2.0 (Global Gridded Soil Information System)",
             "Open-Meteo Global Numerical Weather & Climate Forecasts",
             "University of Agricultural Sciences (UAS) Bangalore - Package of Practices for Field & Horticultural Crops",
-            "ICAR - Indian Institute of Soil Science (IISS) Bhopal - Soil Quality Guidelines"
+            "ICAR - Indian Institute of Soil Science (IISS) Bhopal - Soil Quality Guidelines",
         ]
 
         disclaimer_text = (
             "ಗಮನಿಸಿ: ಈ ಕೃಷಿ ನೀಲನಕ್ಷೆಯು (Farm Blueprint) ಗಣಿತೀಯ ಮತ್ತು ಕೃಷಿ ನಿಯಮಗಳ ಆಧಾರಿತ ಯೋಜನೆಯಾಗಿದೆ. "
             "ನಿಖರ ಕ್ಷೇತ್ರ ಅನುಷ್ಠಾನಕ್ಕೆ ಮುನ್ನ ಸ್ಥಳೀಯ ಸರ್ವೇಯರ್ ಮತ್ತು ಕೃಷಿ ಅಧಿಕಾರಿಗಳ (KVK) ಮಾರ್ಗದರ್ಶನ ಪಡೆಯಿರಿ."
-            if language == "kn" else
-            "Note: This farm blueprint is a mathematically modeled layout based on agronomic standards. "
+            if language == "kn"
+            else "Note: This farm blueprint is a mathematically modeled layout based on agronomic standards. "
             "Consult your local Krishi Vigyan Kendra (KVK) or agricultural extension officer for ground verification."
         )
 
@@ -353,21 +352,20 @@ class LandVisualizerService:
             "sources_cited": sources_cited,
             "disclaimer": disclaimer_text,
             "language": language,
-
             # Legacy & UI Compatibility Fields
             "soil_analysis": {
                 "soil_type": soil_name,
                 "ph_range": f"{soil_data.ph_h2o} (SoilGrids) / {soil_profile['ph_range']} (Est)",
                 "drainage": soil_drainage,
                 "organic_carbon": f"{soil_data.organic_carbon_g_kg} g/kg ({soil_profile['organic_carbon']})",
-                "color_metrics": metrics
+                "color_metrics": metrics,
             },
             "weather_context": {
                 "location": location_name,
                 "temperature": f"{temp}°C",
                 "humidity": f"{humidity}%",
                 "rain_probability": f"{precip_prob}%",
-                "suitability_score": "94% (Highly Favorable)"
+                "suitability_score": "94% (Highly Favorable)",
             },
             "selected_crop": {
                 "name": active_crop_legacy.get(f"crop_{language}", active_crop_legacy["crop"]),
@@ -382,22 +380,20 @@ class LandVisualizerService:
                     "name": c.get(f"crop_{language}", c["crop"]),
                     "duration": c["duration_days"],
                     "yield": c["expected_yield"],
-                    "profit": c["est_profit"]
+                    "profit": c["est_profit"],
                 }
                 for c in recommended_crops_legacy
             ],
             "before_image_data_url": f"data:image/jpeg;base64,{before_b64}",
             "after_image_data_url": f"data:image/jpeg;base64,{after_b64}",
             "recommended_products": recommended_products,
-            "blueprint_steps": cls._get_blueprint_steps(active_crop_legacy["crop"], language)
+            "blueprint_steps": cls._get_blueprint_steps(active_crop_legacy["crop"], language),
         }
 
     @classmethod
     def _classify_soil(
-        cls,
-        image_bytes: bytes,
-        language: str = "kn"
-    ) -> Tuple[Dict[str, Any], Dict[str, Any], VisualSoilEstimate]:
+        cls, image_bytes: bytes, language: str = "kn"
+    ) -> tuple[dict[str, Any], dict[str, Any], VisualSoilEstimate]:
         """
         Analyzes RGB color ratios, brightness, and surface texture to classify soil.
         Constructs a VisualSoilEstimate strictly labeled as an estimate.
@@ -417,7 +413,7 @@ class LandVisualizerService:
                     "avg_r": round(avg_r, 1),
                     "avg_g": round(avg_g, 1),
                     "avg_b": round(avg_b, 1),
-                    "luminance": round(luminance, 1)
+                    "luminance": round(luminance, 1),
                 }
 
                 # Red Sandy Loam: elevated Red channel with warmth
@@ -445,8 +441,8 @@ class LandVisualizerService:
                 soil_test_recommendation = (
                     "ಗಮನಿಸಿ: ಈ ಚಿತ್ರ ವಿಶ್ಲೇಷಣೆಯು ಕೇವಲ ಅಂದಾಜು. ಖಚಿತ ರಸಸಾರ (pH) ಮತ್ತು ಪೋಷಕಾಂಶಗಳಿಗಾಗಿ "
                     "ಪ್ರಯೋಗಾಲಯದ ಮಣ್ಣು ಪರೀಕ್ಷೆ (Soil Health Card) ಮಾಡಿಸುವುದು ಕಡ್ಡಾಯವಾಗಿದೆ."
-                    if language == "kn" else
-                    "NOTE: This visual appraisal is an estimate only. A certified laboratory soil test "
+                    if language == "kn"
+                    else "NOTE: This visual appraisal is an estimate only. A certified laboratory soil test "
                     "(Soil Health Card) is mandatory to verify exact NPK, EC, and micronutrients before planting."
                 )
 
@@ -458,7 +454,7 @@ class LandVisualizerService:
                     nearby_water_or_trees="Open perimeter plot border with windbreak potential",
                     is_estimate=True,
                     confidence_score=0.88,
-                    soil_test_recommendation=soil_test_recommendation
+                    soil_test_recommendation=soil_test_recommendation,
                 )
 
                 return profile, metrics, visual_estimate
@@ -474,16 +470,12 @@ class LandVisualizerService:
                 nearby_water_or_trees="Field boundary suitable for bund forestry",
                 is_estimate=True,
                 confidence_score=0.80,
-                soil_test_recommendation="ಗಮನಿಸಿ: ಮಣ್ಣು ಪರೀಕ್ಷೆ (Soil Health Card) ಮಾಡಿಸುವುದು ಕಡ್ಡಾಯವಾಗಿದೆ."
+                soil_test_recommendation="ಗಮನಿಸಿ: ಮಣ್ಣು ಪರೀಕ್ಷೆ (Soil Health Card) ಮಾಡಿಸುವುದು ಕಡ್ಡಾಯವಾಗಿದೆ.",
             )
             return SOIL_CATALOG["red_loam"], default_metrics, default_estimate
 
     @classmethod
-    def _generate_soil_remedies(
-        cls,
-        soil_data: SoilGridsData,
-        language: str = "kn"
-    ) -> List[SoilRemedy]:
+    def _generate_soil_remedies(cls, soil_data: SoilGridsData, language: str = "kn") -> list[SoilRemedy]:
         """
         Derives actionable agronomic remedies based on ISRIC SoilGrids pH, clay%, and SOC.
         - Acidic (pH < 6.0): Lime / Dolomite
@@ -492,18 +484,26 @@ class LandVisualizerService:
         - Heavy Clay (> 38% clay): Broad Bed and Furrow (BBF) + organic aeration
         - Sandy (> 60% sand): Mulching + coir pith moisture conservation
         """
-        remedies: List[SoilRemedy] = []
-        is_kn = (language == "kn")
+        remedies: list[SoilRemedy] = []
+        is_kn = language == "kn"
 
         # 1. Soil Acidity Remedy
         if soil_data.ph_h2o < 6.0:
             remedies.append(
                 SoilRemedy(
                     condition="ಆಮ್ಲೀಯ ಮಣ್ಣು (Soil Acidity, pH < 6.0)" if is_kn else "Acidic Soil (pH < 6.0)",
-                    action="ಕೃಷಿ ಸುಣ್ಣ ಅಥವಾ ಡಾಲೋಮೈಟ್ ಬಳಕೆ (Agricultural Lime / Dolomite)" if is_kn else "Apply Agricultural Lime (Calcium Carbonate) or Dolomite",
+                    action=(
+                        "ಕೃಷಿ ಸುಣ್ಣ ಅಥವಾ ಡಾಲೋಮೈಟ್ ಬಳಕೆ (Agricultural Lime / Dolomite)"
+                        if is_kn
+                        else "Apply Agricultural Lime (Calcium Carbonate) or Dolomite"
+                    ),
                     dosage="ಎಕರೆಗೆ 1.0 - 1.5 ಟನ್" if is_kn else "1.0 - 1.5 Tons / Acre",
-                    method="ಬಿತ್ತನೆಗೆ 3-4 ವಾರಗಳ ಮೊದಲು ಬೇಸಿಗೆ ಉಳುಮೆಯ ಸಮಯದಲ್ಲಿ ಮಣ್ಣಿಗೆ ಚೆನ್ನಾಗಿ ಬೆರೆಸಿ" if is_kn else "Broadcast and thoroughly incorporate into soil 3-4 weeks prior to sowing during summer plowing",
-                    category="mineral"
+                    method=(
+                        "ಬಿತ್ತನೆಗೆ 3-4 ವಾರಗಳ ಮೊದಲು ಬೇಸಿಗೆ ಉಳುಮೆಯ ಸಮಯದಲ್ಲಿ ಮಣ್ಣಿಗೆ ಚೆನ್ನಾಗಿ ಬೆರೆಸಿ"
+                        if is_kn
+                        else "Broadcast and thoroughly incorporate into soil 3-4 weeks prior to sowing during summer plowing"
+                    ),
+                    category="mineral",
                 )
             )
 
@@ -511,11 +511,23 @@ class LandVisualizerService:
         if soil_data.ph_h2o > 8.0:
             remedies.append(
                 SoilRemedy(
-                    condition="ಕ್ಷಾರೀಯ / ಜವುಗು ಮಣ್ಣು (Sodic Soil, pH > 8.0)" if is_kn else "Sodic / Alkaline Soil (pH > 8.0)",
-                    action="ಕೃಷಿ ಜಿಪ್ಸಮ್ ಬಳಕೆ (Agricultural Gypsum - Calcium Sulfate)" if is_kn else "Apply Agricultural Gypsum (Calcium Sulfate)",
+                    condition=(
+                        "ಕ್ಷಾರೀಯ / ಜವುಗು ಮಣ್ಣು (Sodic Soil, pH > 8.0)"
+                        if is_kn
+                        else "Sodic / Alkaline Soil (pH > 8.0)"
+                    ),
+                    action=(
+                        "ಕೃಷಿ ಜಿಪ್ಸಮ್ ಬಳಕೆ (Agricultural Gypsum - Calcium Sulfate)"
+                        if is_kn
+                        else "Apply Agricultural Gypsum (Calcium Sulfate)"
+                    ),
                     dosage="ಎಕರೆಗೆ 1.5 - 2.0 ಟನ್" if is_kn else "1.5 - 2.0 Tons / Acre",
-                    method="ಜಿಪ್ಸಮ್ ಹರಡಿ ಲಘು ನೀರಾವರಿ ನೀಡಿ, ಹೆಚ್ಚುವರಿ ಸೋಡಿಯಂ ನೀರಾವರಿ ಚರಂಡಿ ಮೂಲಕ ಬಸಿದುಹೋಗಲು ಬಿಡಿ" if is_kn else "Broadcast gypsum on dry soil, lightly disc harrow, and apply heavy leaching irrigation to flush sodium",
-                    category="mineral"
+                    method=(
+                        "ಜಿಪ್ಸಮ್ ಹರಡಿ ಲಘು ನೀರಾವರಿ ನೀಡಿ, ಹೆಚ್ಚುವರಿ ಸೋಡಿಯಂ ನೀರಾವರಿ ಚರಂಡಿ ಮೂಲಕ ಬಸಿದುಹೋಗಲು ಬಿಡಿ"
+                        if is_kn
+                        else "Broadcast gypsum on dry soil, lightly disc harrow, and apply heavy leaching irrigation to flush sodium"
+                    ),
+                    category="mineral",
                 )
             )
 
@@ -523,11 +535,27 @@ class LandVisualizerService:
         if soil_data.organic_carbon_g_kg < 6.5:
             remedies.append(
                 SoilRemedy(
-                    condition="ಕಡಿಮೆ ಸಾವಯವ ಇಂಗಾಲ (Low Organic Carbon < 0.65%)" if is_kn else "Low Soil Organic Carbon (< 0.65%)",
-                    action="ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ, ಜೀವಾಮೃತ ಹಾಗೂ ಡೈಂಚಾ ಹಸಿರೆಲೆ ಗೊಬ್ಬರ" if is_kn else "FYM + Jeevamrutha + Green Manuring (Dhaincha / Sunhemp)",
-                    dosage="ಎಕರೆಗೆ 5-6 ಟನ್ ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ + 200 ಲೀಟರ್ ಜೀವಾಮೃತ + 15 ಕೆಜಿ ಡೈಂಚಾ ಬೀಜ" if is_kn else "5-6 tons FYM + 200L Jeevamrutha + 15 kg Dhaincha seeds / acre",
-                    method="ಡೈಂಚಾ ಬೀಜ ಬಿತ್ತಿ, 45 ದಿನಕ್ಕೆ ಹೂವಾಡುವ ಹಂತದಲ್ಲಿ ಟ್ರ್ಯಾಕ್ಟರ್‌ನಿಂದ ಮಣ್ಣಿಗೆ ಸೇರಿಸಿ ಉಳುಮೆ ಮಾಡಿ" if is_kn else "Sow Dhaincha (Sesbania) as green manure and incorporate into soil at 45 days (flowering stage)",
-                    category="organic"
+                    condition=(
+                        "ಕಡಿಮೆ ಸಾವಯವ ಇಂಗಾಲ (Low Organic Carbon < 0.65%)"
+                        if is_kn
+                        else "Low Soil Organic Carbon (< 0.65%)"
+                    ),
+                    action=(
+                        "ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ, ಜೀವಾಮೃತ ಹಾಗೂ ಡೈಂಚಾ ಹಸಿರೆಲೆ ಗೊಬ್ಬರ"
+                        if is_kn
+                        else "FYM + Jeevamrutha + Green Manuring (Dhaincha / Sunhemp)"
+                    ),
+                    dosage=(
+                        "ಎಕರೆಗೆ 5-6 ಟನ್ ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ + 200 ಲೀಟರ್ ಜೀವಾಮೃತ + 15 ಕೆಜಿ ಡೈಂಚಾ ಬೀಜ"
+                        if is_kn
+                        else "5-6 tons FYM + 200L Jeevamrutha + 15 kg Dhaincha seeds / acre"
+                    ),
+                    method=(
+                        "ಡೈಂಚಾ ಬೀಜ ಬಿತ್ತಿ, 45 ದಿನಕ್ಕೆ ಹೂವಾಡುವ ಹಂತದಲ್ಲಿ ಟ್ರ್ಯಾಕ್ಟರ್‌ನಿಂದ ಮಣ್ಣಿಗೆ ಸೇರಿಸಿ ಉಳುಮೆ ಮಾಡಿ"
+                        if is_kn
+                        else "Sow Dhaincha (Sesbania) as green manure and incorporate into soil at 45 days (flowering stage)"
+                    ),
+                    category="organic",
                 )
             )
 
@@ -535,11 +563,27 @@ class LandVisualizerService:
         if soil_data.clay_pct > 35.0:
             remedies.append(
                 SoilRemedy(
-                    condition="ಭಾರೀ ಜೇಡಿ ಮಣ್ಣು ಮತ್ತು ನಿಧಾನ ಬಸಿಯುವಿಕೆ (Heavy Clay Drainage Restriction)" if is_kn else "Heavy Clay Texture / Slow Drainage",
-                    action="ಅಗಲ ಮಡಿ ಮತ್ತು ಚರಂಡಿ ಪದ್ಧತಿ (Broad Bed and Furrow - BBF)" if is_kn else "Broad Bed and Furrow (BBF) Layout & Vermicompost",
-                    dosage="1.5 ಮೀಟರ್ ಅಗಲದ ಮಡಿಗಳು + 30 ಸೆಂ.ಮೀ ಚರಂಡಿ" if is_kn else "1.5m wide raised beds with 30cm drainage furrows",
-                    method="ಮಳೆಗಾಲದಲ್ಲಿ ನೀರು ನಿಲ್ಲದಂತೆ ತಡೆಯಲು ಮತ್ತು ಬೇರುಗಳಿಗೆ ಗಾಳಿಯಾಡಲು ಮಡಿಗಳಲ್ಲಿ ಬಿತ್ತನೆ ಮಾಡಿ" if is_kn else "Construct raised planting beds to prevent root asphyxiation during intense monsoon downpours",
-                    category="cover_crop"
+                    condition=(
+                        "ಭಾರೀ ಜೇಡಿ ಮಣ್ಣು ಮತ್ತು ನಿಧಾನ ಬಸಿಯುವಿಕೆ (Heavy Clay Drainage Restriction)"
+                        if is_kn
+                        else "Heavy Clay Texture / Slow Drainage"
+                    ),
+                    action=(
+                        "ಅಗಲ ಮಡಿ ಮತ್ತು ಚರಂಡಿ ಪದ್ಧತಿ (Broad Bed and Furrow - BBF)"
+                        if is_kn
+                        else "Broad Bed and Furrow (BBF) Layout & Vermicompost"
+                    ),
+                    dosage=(
+                        "1.5 ಮೀಟರ್ ಅಗಲದ ಮಡಿಗಳು + 30 ಸೆಂ.ಮೀ ಚರಂಡಿ"
+                        if is_kn
+                        else "1.5m wide raised beds with 30cm drainage furrows"
+                    ),
+                    method=(
+                        "ಮಳೆಗಾಲದಲ್ಲಿ ನೀರು ನಿಲ್ಲದಂತೆ ತಡೆಯಲು ಮತ್ತು ಬೇರುಗಳಿಗೆ ಗಾಳಿಯಾಡಲು ಮಡಿಗಳಲ್ಲಿ ಬಿತ್ತನೆ ಮಾಡಿ"
+                        if is_kn
+                        else "Construct raised planting beds to prevent root asphyxiation during intense monsoon downpours"
+                    ),
+                    category="cover_crop",
                 )
             )
 
@@ -547,11 +591,27 @@ class LandVisualizerService:
         if soil_data.sand_pct > 55.0:
             remedies.append(
                 SoilRemedy(
-                    condition="ಮರಳು ಮಿಶ್ರಿತ ಮಣ್ಣು ಮತ್ತು ತೇವಾಂಶ ಕೊರತೆ (Sandy Texture Low Moisture)" if is_kn else "Sandy Loam / Low Water Retention",
-                    action="ತೆಂಗಿನ ನಾರಿನ ತ್ಯಾಜ್ಯ ಮತ್ತು ಬೆಳೆ ತ್ಯಾಜ್ಯ ಹೊದಿಕೆ (Coir Pith & Mulching)" if is_kn else "Coir Pith Compost & Organic Bio-Mulching",
-                    dosage="ಎಕರೆಗೆ 2 ಟನ್ ಕಾಂಪೋಸ್ಟ್ + 5 ಸೆಂ.ಮೀ ಸಾವಯವ ಹೊದಿಕೆ" if is_kn else "2 tons coir pith compost/acre + 5cm crop residue mulch",
-                    method="ಹನಿ ನೀರಾವರಿ ಸಾಲುಗಳ ಮೇಲೆ ಹೊದಿಕೆ ಹಾಕಿ ನೀರು ಆವಿಯಾಗುವುದನ್ನು ಶೇ. 40 ರಷ್ಟು ತಡೆಯಿರಿ" if is_kn else "Apply mulch along drip laterals to cut soil evaporation by up to 40%",
-                    category="organic"
+                    condition=(
+                        "ಮರಳು ಮಿಶ್ರಿತ ಮಣ್ಣು ಮತ್ತು ತೇವಾಂಶ ಕೊರತೆ (Sandy Texture Low Moisture)"
+                        if is_kn
+                        else "Sandy Loam / Low Water Retention"
+                    ),
+                    action=(
+                        "ತೆಂಗಿನ ನಾರಿನ ತ್ಯಾಜ್ಯ ಮತ್ತು ಬೆಳೆ ತ್ಯಾಜ್ಯ ಹೊದಿಕೆ (Coir Pith & Mulching)"
+                        if is_kn
+                        else "Coir Pith Compost & Organic Bio-Mulching"
+                    ),
+                    dosage=(
+                        "ಎಕರೆಗೆ 2 ಟನ್ ಕಾಂಪೋಸ್ಟ್ + 5 ಸೆಂ.ಮೀ ಸಾವಯವ ಹೊದಿಕೆ"
+                        if is_kn
+                        else "2 tons coir pith compost/acre + 5cm crop residue mulch"
+                    ),
+                    method=(
+                        "ಹನಿ ನೀರಾವರಿ ಸಾಲುಗಳ ಮೇಲೆ ಹೊದಿಕೆ ಹಾಕಿ ನೀರು ಆವಿಯಾಗುವುದನ್ನು ಶೇ. 40 ರಷ್ಟು ತಡೆಯಿರಿ"
+                        if is_kn
+                        else "Apply mulch along drip laterals to cut soil evaporation by up to 40%"
+                    ),
+                    category="organic",
                 )
             )
 
@@ -559,16 +619,12 @@ class LandVisualizerService:
 
     @classmethod
     def _generate_ranked_crops(
-        cls,
-        soil_data: SoilGridsData,
-        climate: ClimateContext,
-        water_source: str,
-        language: str = "kn"
-    ) -> List[CropPlanRecommendation]:
+        cls, soil_data: SoilGridsData, climate: ClimateContext, water_source: str, language: str = "kn"
+    ) -> list[CropPlanRecommendation]:
         """
         Ranks top 3 high-yield crops according to soil chemistry, micro-climate, and water source.
         """
-        is_kn = (language == "kn")
+        is_kn = language == "kn"
         is_borewell = "borewell" in water_source.lower() or "pond" in water_source.lower()
 
         # Decision matrix based on SoilGrids properties:
@@ -586,25 +642,31 @@ class LandVisualizerService:
                     irrigation_needs="ಹನಿ ನೀರಾವರಿ (ಪ್ರತಿ 4-5 ದಿನಗಳಿಗೊಮ್ಮೆ 25-30 ಮಿ.ಮೀ ನೀರು)",
                     expected_yield="14 - 18 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
                     estimated_net_profit="₹55,000 - ₹75,000 / ಎಕರೆ",
-                    rationale="ಜೇಡಿ ಮಣ್ಣಿನ ಹೆಚ್ಚಿನ ತೇವಾಂಶ ಧಾರಣ ಶಕ್ತಿಯು ಹತ್ತಿ ಬೆಳೆಗೆ ನೈಸರ್ಗಿಕವಾಗಿ ಪೂರಕವಾಗಿದೆ."
+                    rationale="ಜೇಡಿ ಮಣ್ಣಿನ ಹೆಚ್ಚಿನ ತೇವಾಂಶ ಧಾರಣ ಶಕ್ತಿಯು ಹತ್ತಿ ಬೆಳೆಗೆ ನೈಸರ್ಗಿಕವಾಗಿ ಪೂರಕವಾಗಿದೆ.",
                 ),
                 CropPlanRecommendation(
                     rank=2,
                     crop="Bengal Gram / Chickpea (JG-11)",
-                    localized_name="ಕಡಲೆ (ಜೆಜಿ-11 / ಅನ್ನಿಗೇರಿ-1)" if is_kn else "Bengal Gram / Chickpea (JG-11)",
+                    localized_name=(
+                        "ಕಡಲೆ (ಜೆಜಿ-11 / ಅನ್ನಿಗೇರಿ-1)" if is_kn else "Bengal Gram / Chickpea (JG-11)"
+                    ),
                     suitability_score=0.92,
-                    sowing_window="October - November (Rabi / ಹಿಂಗಾರು)" if is_kn else "October - November (Rabi)",
+                    sowing_window=(
+                        "October - November (Rabi / ಹಿಂಗಾರು)" if is_kn else "October - November (Rabi)"
+                    ),
                     spacing="30 cm × 10 cm",
                     fertilizer_schedule="10:25:0 kg NPK/ಎಕರೆಗೆ (ಬೀಜೋಪಚಾರಕ್ಕೆ ರೈಜೋಬಿಯಂ ಜೈವಿಕ ಗೊಬ್ಬರ)",
                     irrigation_needs="ಕಡಿಮೆ ನೀರು (ಹೂವಾಡುವ ಮತ್ತು ಕಾಯಿ ಕಟ್ಟುವ ಹಂತದಲ್ಲಿ 1-2 ರಕ್ಷಣಾತ್ಮಕ ನೀರಾವರಿ)",
                     expected_yield="9 - 12 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
                     estimated_net_profit="₹38,000 - ₹48,000 / ಎಕರೆ",
-                    rationale="ಕಪ್ಪು ಮಣ್ಣಿನಲ್ಲಿ ಉಳಿದ ತೇವಾಂಶವನ್ನು ಬಳಸಿಕೊಂಡು ರಬಿ ಹಂಗಾಮಿನಲ್ಲಿ ಅತ್ಯುತ್ತಮ ಇಳುವರಿ ನೀಡುತ್ತದೆ."
+                    rationale="ಕಪ್ಪು ಮಣ್ಣಿನಲ್ಲಿ ಉಳಿದ ತೇವಾಂಶವನ್ನು ಬಳಸಿಕೊಂಡು ರಬಿ ಹಂಗಾಮಿನಲ್ಲಿ ಅತ್ಯುತ್ತಮ ಇಳುವರಿ ನೀಡುತ್ತದೆ.",
                 ),
                 CropPlanRecommendation(
                     rank=3,
                     crop="Sunflower (KBSH-53)",
-                    localized_name="ಸೂರ್ಯಕಾಂತಿ (ಕೆಬಿಎಸ್‌ಹೆಚ್-53 ಹೈಬ್ರಿಡ್)" if is_kn else "Sunflower (KBSH-53)",
+                    localized_name=(
+                        "ಸೂರ್ಯಕಾಂತಿ (ಕೆಬಿಎಸ್‌ಹೆಚ್-53 ಹೈಬ್ರಿಡ್)" if is_kn else "Sunflower (KBSH-53)"
+                    ),
                     suitability_score=0.88,
                     sowing_window="July - August ಅಥವಾ Jan - Feb" if is_kn else "July - August or Jan - Feb",
                     spacing="60 cm × 30 cm",
@@ -612,8 +674,8 @@ class LandVisualizerService:
                     irrigation_needs="ಪ್ರತಿ 8-10 ದಿನಕ್ಕೊಮ್ಮೆ ಹನಿ ನೀರಾವರಿ",
                     expected_yield="8 - 11 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
                     estimated_net_profit="₹32,000 - ₹44,000 / ಎಕರೆ",
-                    rationale="ಆಳವಾದ ಬೇರು ವ್ಯವಸ್ಥೆಯು ಮಣ್ಣಿನ ಕೆಳಸ್ತರದಿಂದ ಪೋಷಕಾಂಶಗಳನ್ನು ಹೀರಿಕೊಳ್ಳಲು ಸಹಕಾರಿ."
-                )
+                    rationale="ಆಳವಾದ ಬೇರು ವ್ಯವಸ್ಥೆಯು ಮಣ್ಣಿನ ಕೆಳಸ್ತರದಿಂದ ಪೋಷಕಾಂಶಗಳನ್ನು ಹೀರಿಕೊಳ್ಳಲು ಸಹಕಾರಿ.",
+                ),
             ]
 
         # Else: Red Sandy Loam / Semi-Arid regime (Ragi, Groundnut, Red Gram / Chilli)
@@ -622,13 +684,15 @@ class LandVisualizerService:
             crop="Finger Millet (Ragi - GPU-28 / ML-365)",
             localized_name="ರಾಗಿ (ಜಿಪಿಯು-28 / ಎಂಎಲ್-365)" if is_kn else "Finger Millet (Ragi - GPU-28)",
             suitability_score=0.96,
-            sowing_window="July 15 - August 15 (ಮುಂಗಾರು ಬಿತ್ತನೆ)" if is_kn else "July 15 - August 15 (Kharif)",
+            sowing_window=(
+                "July 15 - August 15 (ಮುಂಗಾರು ಬಿತ್ತನೆ)" if is_kn else "July 15 - August 15 (Kharif)"
+            ),
             spacing="30 cm × 10 cm (ಸಾಲು ಬಿತ್ತನೆ)",
             fertilizer_schedule="50:40:25 kg NPK/ಎಕರೆಗೆ + 5 ಟನ್ ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ",
             irrigation_needs="ಮಳೆಯಾಶ್ರಿತ / ಮಳೆ ಕೈಕೊಟ್ಟಾಗ 1-2 ಲಘು ರಕ್ಷಣಾತ್ಮಕ ನೀರಾವರಿ",
             expected_yield="18 - 22 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
             estimated_net_profit="₹42,000 - ₹56,000 / ಎಕರೆ",
-            rationale="ಕೆಂಪು ಗೋಡು ಮಣ್ಣಿನ ಲಘು ಆಮ್ಲೀಯತೆ ಮತ್ತು ಉತ್ತಮ ಬಸಿದುಹೋಗುವ ಗುಣಕ್ಕೆ ರಾಗಿ ಸೂಕ್ತ ಬೆಳೆ."
+            rationale="ಕೆಂಪು ಗೋಡು ಮಣ್ಣಿನ ಲಘು ಆಮ್ಲೀಯತೆ ಮತ್ತು ಉತ್ತಮ ಬಸಿದುಹೋಗುವ ಗುಣಕ್ಕೆ ರಾಗಿ ಸೂಕ್ತ ಬೆಳೆ.",
         )
 
         c2 = CropPlanRecommendation(
@@ -642,11 +706,13 @@ class LandVisualizerService:
             irrigation_needs="ಮರಳು ಮಣ್ಣಿನಲ್ಲಿ ಲಘು ತೇವಾಂಶ ಅಗತ್ಯ (ಹೂವಾಡುವಾಗ ನೀರು ನಿಲ್ಲಬಾರದು)",
             expected_yield="12 - 16 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
             estimated_net_profit="₹48,000 - ₹64,000 / ಎಕರೆ",
-            rationale="ಮರಳು ಮಿಶ್ರಿತ ಕೆಂಪು ಮಣ್ಣು ಕಡಲೆಕಾಯಿ ಕಾಯಿಗಳು ಭೂಮಿಯೊಳಗೆ ಸುಲಭವಾಗಿ ಇಳಿಯಲು (Pegging) ನೆರವಾಗುತ್ತದೆ."
+            rationale="ಮರಳು ಮಿಶ್ರಿತ ಕೆಂಪು ಮಣ್ಣು ಕಡಲೆಕಾಯಿ ಕಾಯಿಗಳು ಭೂಮಿಯೊಳಗೆ ಸುಲಭವಾಗಿ ಇಳಿಯಲು (Pegging) ನೆರವಾಗುತ್ತದೆ.",
         )
 
         c3_crop = "Chilli / Vegetables (Byadgi Hybrid)" if is_borewell else "Pigeon Pea / Red Gram (BRG-2)"
-        c3_name = ("ಬ್ಯಾಡಗಿ ಮೆಣಸಿನಕಾಯಿ (ಹೈಬ್ರಿಡ್)" if is_borewell else "ತೊಗರಿ (ಬಿಆರ್‌ಜಿ-2)") if is_kn else c3_crop
+        c3_name = (
+            ("ಬ್ಯಾಡಗಿ ಮೆಣಸಿನಕಾಯಿ (ಹೈಬ್ರಿಡ್)" if is_borewell else "ತೊಗರಿ (ಬಿಆರ್‌ಜಿ-2)") if is_kn else c3_crop
+        )
         c3_yield = "15 - 18 ಕ್ವಿಂಟಾಲ್ (ಒಣ ಮೆಣಸು)" if is_borewell else "9 - 12 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ"
         c3_profit = "₹70,000 - ₹1,10,000 / ಎಕರೆ" if is_borewell else "₹40,000 - ₹55,000 / ಎಕರೆ"
 
@@ -661,13 +727,15 @@ class LandVisualizerService:
             irrigation_needs="ಹನಿ ನೀರಾವರಿ (Drip lateral lines @ 1.2m interval)",
             expected_yield=c3_yield,
             estimated_net_profit=c3_profit,
-            rationale="ಕೊಳೆವೆಬಾವಿ ಲಭ್ಯವಿದ್ದಲ್ಲಿ ತೋಟಗಾರಿಕೆ ಬೆಳೆಯಾಗಿ ಹೆಚ್ಚಿನ ಲಾಭಾಂಶ ತಂದುಕೊಡುತ್ತದೆ."
+            rationale="ಕೊಳೆವೆಬಾವಿ ಲಭ್ಯವಿದ್ದಲ್ಲಿ ತೋಟಗಾರಿಕೆ ಬೆಳೆಯಾಗಿ ಹೆಚ್ಚಿನ ಲಾಭಾಂಶ ತಂದುಕೊಡುತ್ತದೆ.",
         )
 
         return [c1, c2, c3]
 
     @classmethod
-    def _generate_cultivated_simulation(cls, image_bytes: bytes, crop_info: Dict[str, Any]) -> Tuple[str, str]:
+    def _generate_cultivated_simulation(
+        cls, image_bytes: bytes, crop_info: dict[str, Any]
+    ) -> tuple[str, str]:
         """
         Renders an authentic, perspective-aligned crop visualization overlaying the user's terrain.
         Returns (before_base64, after_base64).
@@ -694,7 +762,7 @@ class LandVisualizerService:
 
                 for step in range(num_rows):
                     t = step / float(num_rows)
-                    y = int(horizon_y + (t ** 1.3) * ground_h)
+                    y = int(horizon_y + (t**1.3) * ground_h)
                     density = int(25 + t * 45)
 
                     for x_idx in range(density):
@@ -711,19 +779,23 @@ class LandVisualizerService:
                             min(255, max(0, int(r + math.sin(x) * 15))),
                             min(255, max(0, int(g + math.cos(y) * 20))),
                             min(255, max(0, int(b + math.sin(t) * 10))),
-                            int(160 + t * 85)
+                            int(160 + t * 85),
                         )
 
                         draw.ellipse(
-                            [px - plant_w // 2, py - plant_h, px + plant_w // 2, py],
-                            fill=leaf_color
+                            [px - plant_w // 2, py - plant_h, px + plant_w // 2, py], fill=leaf_color
                         )
 
                         if t > 0.4:
-                            tip_color = (min(255, r + 40), min(255, g + 50), min(255, b + 20), int(120 + t * 90))
+                            tip_color = (
+                                min(255, r + 40),
+                                min(255, g + 50),
+                                min(255, b + 20),
+                                int(120 + t * 90),
+                            )
                             draw.ellipse(
                                 [px - plant_w // 4, py - plant_h - 3, px + plant_w // 4, py - plant_h + 5],
-                                fill=tip_color
+                                fill=tip_color,
                             )
 
                 sim_img = sim_img.filter(ImageFilter.SMOOTH_MORE)
@@ -741,81 +813,81 @@ class LandVisualizerService:
             return b64_raw, b64_raw
 
     @classmethod
-    def _get_blueprint_steps(cls, crop_name: str, language: str) -> List[Dict[str, str]]:
+    def _get_blueprint_steps(cls, crop_name: str, language: str) -> list[dict[str, str]]:
         """Returns structured step-by-step planting blueprint."""
         if language == "kn":
             return [
                 {
                     "step": "1. ಭೂಮಿ ಸಿದ್ಧತೆ ಮತ್ತು ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ",
-                    "detail": "2-3 ಬಾರಿ ಆಳವಾಗಿ ಉಳುಮೆ ಮಾಡಿ ಹೆಂಟೆಗಳನ್ನು ಒಡೆಯಿರಿ. ಎಕರೆಗೆ 4-5 ಟನ್ ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ ಮತ್ತು 200 ಲೀಟರ್ ಜೀವಾಮೃತವನ್ನು ಮಣ್ಣಿನಲ್ಲಿ ಬೆರೆಸಿ."
+                    "detail": "2-3 ಬಾರಿ ಆಳವಾಗಿ ಉಳುಮೆ ಮಾಡಿ ಹೆಂಟೆಗಳನ್ನು ಒಡೆಯಿರಿ. ಎಕರೆಗೆ 4-5 ಟನ್ ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ ಮತ್ತು 200 ಲೀಟರ್ ಜೀವಾಮೃತವನ್ನು ಮಣ್ಣಿನಲ್ಲಿ ಬೆರೆಸಿ.",
                 },
                 {
                     "step": "2. ಬೀಜೋಪಚಾರ (ರೋಗ ತಡೆಗಟ್ಟಲು)",
-                    "detail": "ಪ್ರತಿ ಕೆ.ಜಿ ಬೀಜಕ್ಕೆ 2 ಗ್ರಾಂ ಕಾರ್ಬೆಂಡಾಜಿಮ್ ಅಥವಾ 5 ಗ್ರಾಂ ಟ್ರೈಕೋಡರ್ಮಾ ಜೈವಿಕ ಪುಡಿ ಬೆರೆಸಿ 30 ನಿಮಿಷ ನೆರಳಿನಲ್ಲಿ ಒಣಗಿಸಿ ಬಿತ್ತನೆ ಮಾಡಿ."
+                    "detail": "ಪ್ರತಿ ಕೆ.ಜಿ ಬೀಜಕ್ಕೆ 2 ಗ್ರಾಂ ಕಾರ್ಬೆಂಡಾಜಿಮ್ ಅಥವಾ 5 ಗ್ರಾಂ ಟ್ರೈಕೋಡರ್ಮಾ ಜೈವಿಕ ಪುಡಿ ಬೆರೆಸಿ 30 ನಿಮಿಷ ನೆರಳಿನಲ್ಲಿ ಒಣಗಿಸಿ ಬಿತ್ತನೆ ಮಾಡಿ.",
                 },
                 {
                     "step": "3. ಬಿತ್ತನೆ ಅಂತರ ಮತ್ತು ಸಾಲು ನಿರ್ವಹಣೆ",
-                    "detail": "ಶಿಫಾರಸು ಮಾಡಿದ ಅಂತರದಲ್ಲಿ (30 ಸೆಂ.ಮೀ x 10 ಸೆಂ.ಮೀ) ಸಾಲು ಬಿತ್ತನೆ ಮಾಡಿ. ಇದರಿಂದ ಸೂರ್ಯನ ಬೆಳಕು ಮತ್ತು ಗಾಳಿ ಉತ್ತಮವಾಗಿ ಆಡುತ್ತದೆ."
+                    "detail": "ಶಿಫಾರಸು ಮಾಡಿದ ಅಂತರದಲ್ಲಿ (30 ಸೆಂ.ಮೀ x 10 ಸೆಂ.ಮೀ) ಸಾಲು ಬಿತ್ತನೆ ಮಾಡಿ. ಇದರಿಂದ ಸೂರ್ಯನ ಬೆಳಕು ಮತ್ತು ಗಾಳಿ ಉತ್ತಮವಾಗಿ ಆಡುತ್ತದೆ.",
                 },
                 {
                     "step": "4. ಹನಿ ನೀರಾವರಿ ಮತ್ತು ಲಘು ಪೋಷಕಾಂಶ",
-                    "detail": "ಬಿತ್ತನೆ ಮಾಡಿದ 25-30 ದಿನಗಳ ನಂತರ ಎಕರೆಗೆ 10 ಕೆ.ಜಿ ಜಿಂಕ್ ಸಲ್ಫೇಟ್ ಮತ್ತು ಬೇವಿನ ಹಿಂಡಿಯನ್ನು ಮೇಲುಗೊಬ್ಬರವಾಗಿ ನೀಡಿ."
-                }
+                    "detail": "ಬಿತ್ತನೆ ಮಾಡಿದ 25-30 ದಿನಗಳ ನಂತರ ಎಕರೆಗೆ 10 ಕೆ.ಜಿ ಜಿಂಕ್ ಸಲ್ಫೇಟ್ ಮತ್ತು ಬೇವಿನ ಹಿಂಡಿಯನ್ನು ಮೇಲುಗೊಬ್ಬರವಾಗಿ ನೀಡಿ.",
+                },
             ]
         elif language == "hi":
             return [
                 {
                     "step": "1. खेत की तैयारी और जैविक खाद",
-                    "detail": "खेत की 2-3 बार गहरी जुताई करें। प्रति एकड़ 4-5 टन गोबर की खाद और 200 लीटर जीवामृत मिट्टी में अच्छी तरह मिलाएं।"
+                    "detail": "खेत की 2-3 बार गहरी जुताई करें। प्रति एकड़ 4-5 टन गोबर की खाद और 200 लीटर जीवामृत मिट्टी में अच्छी तरह मिलाएं।",
                 },
                 {
                     "step": "2. बीज उपचार (रोग से बचाव)",
-                    "detail": "प्रति किलो बीज को 2 ग्राम कार्बेन्डाजिम या 5 ग्राम ट्राइकोडर्मा से उपचारित करके 30 मिनट छाया में सुखाएं।"
+                    "detail": "प्रति किलो बीज को 2 ग्राम कार्बेन्डाजिम या 5 ग्राम ट्राइकोडर्मा से उपचारित करके 30 मिनट छाया में सुखाएं।",
                 },
                 {
                     "step": "3. बुवाई और कतार की दूरी",
-                    "detail": "अनुशंसित कतार दूरी पर बुवाई करें ताकि प्रत्येक पौधे को पर्याप्त धूप और पोषक तत्व मिल सकें।"
+                    "detail": "अनुशंसित कतार दूरी पर बुवाई करें ताकि प्रत्येक पौधे को पर्याप्त धूप और पोषक तत्व मिल सकें।",
                 },
                 {
                     "step": "4. पोषण एवं सिंचाई प्रबंधन",
-                    "detail": "बुवाई के 25-30 दिन बाद 10 किलो जिंक सल्फेट और नीम की खली खाद के रूप में दें।"
-                }
+                    "detail": "बुवाई के 25-30 दिन बाद 10 किलो जिंक सल्फेट और नीम की खली खाद के रूप में दें।",
+                },
             ]
         elif language == "te":
             return [
                 {
                     "step": "1. నేల తయారీ మరియు సేంద్రీయ ఎరువు",
-                    "detail": "2-3 సార్లు లోతుగా దుక్కి దున్ని, ఎకరానికి 4-5 టన్నుల పశువుల ఎరువు మరియు 200 లీటర్ల జీవామృతం కలపండి."
+                    "detail": "2-3 సార్లు లోతుగా దుక్కి దున్ని, ఎకరానికి 4-5 టన్నుల పశువుల ఎరువు మరియు 200 లీటర్ల జీవామృతం కలపండి.",
                 },
                 {
                     "step": "2. విత్తన శుద్ధి",
-                    "detail": "కిలో విత్తనానికి 2 గ్రాముల కార్బెండజిమ్ లేదా 5 గ్రాముల ట్రైకోడెర్మాతో విత్తన శుద్ధి చేయండి."
+                    "detail": "కిలో విత్తనానికి 2 గ్రాముల కార్బెండజిమ్ లేదా 5 గ్రాముల ట్రైకోడెర్మాతో విత్తన శుద్ధి చేయండి.",
                 },
                 {
                     "step": "3. నాటు వేయడం మరియు దూరం",
-                    "detail": "సరైన దూరంలో విత్తుకోవడం వల్ల మొక్కలకు గాలి, వెలుతురు చక్కగా అందుతాయి."
+                    "detail": "సరైన దూరంలో విత్తుకోవడం వల్ల మొక్కలకు గాలి, వెలుతురు చక్కగా అందుతాయి.",
                 },
                 {
                     "step": "4. పోషక యాజమాన్యం",
-                    "detail": "విత్తిన 25-30 రోజుల తర్వాత ఎకరానికి 10 కిలోల జింక్ సల్ఫేట్ అందించండి."
-                }
+                    "detail": "విత్తిన 25-30 రోజుల తర్వాత ఎకరానికి 10 కిలోల జింక్ సల్ఫేట్ అందించండి.",
+                },
             ]
         else:
             return [
                 {
                     "step": "1. Land Preparation & Basal Organic Enrichment",
-                    "detail": "Deep plow 2-3 times to break hardpans. Incorporate 4-5 tons of farmyard manure (FYM) along with 200L Jeevamrutha per acre."
+                    "detail": "Deep plow 2-3 times to break hardpans. Incorporate 4-5 tons of farmyard manure (FYM) along with 200L Jeevamrutha per acre.",
                 },
                 {
                     "step": "2. Prophylactic Seed Inoculation",
-                    "detail": "Treat certified seed with Trichoderma viride @ 5g/kg seed or Carbendazim @ 2g/kg to immunize against seed-borne pathogens."
+                    "detail": "Treat certified seed with Trichoderma viride @ 5g/kg seed or Carbendazim @ 2g/kg to immunize against seed-borne pathogens.",
                 },
                 {
                     "step": "3. Precision Spacing & Row Sowing",
-                    "detail": "Sow seeds maintaining optimal row spacing (30 cm x 10 cm) to ensure maximum photosynthetic leaf canopy development."
+                    "detail": "Sow seeds maintaining optimal row spacing (30 cm x 10 cm) to ensure maximum photosynthetic leaf canopy development.",
                 },
                 {
                     "step": "4. Micronutrient Top-Dressing",
-                    "detail": "Apply 10 kg Zinc Sulfate along with neem cake at 25-30 days post-germination to promote vigorous tillering."
-                }
+                    "detail": "Apply 10 kg Zinc Sulfate along with neem cake at 25-30 days post-germination to promote vigorous tillering.",
+                },
             ]
