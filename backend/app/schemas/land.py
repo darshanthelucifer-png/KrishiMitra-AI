@@ -78,7 +78,6 @@ class CropPlanRecommendation(BaseModel):
     fertilizer_schedule: str = Field(..., description="Basal and top-dressing nutrient schedule")
     irrigation_needs: str = Field(..., description="Water requirement and recommended irrigation method")
     expected_yield: str = Field(..., description="Realistic yield potential per acre")
-    estimated_net_profit: str = Field(..., description="Estimated net returns in ₹ per acre")
     rationale: str = Field(..., description="Why this crop thrives in this specific soil and season")
 
 

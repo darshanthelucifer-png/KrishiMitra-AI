@@ -25,6 +25,8 @@ import { api } from '../services/api';
 import { voiceService } from '../services/voiceService';
 import { speakText, stopSpeech } from '../services/speech';
 import { capturePhoto } from '../capacitor/camera';
+import { toWav } from '../capacitor/wav';
+import { diagnosisMessage, type DiseaseDetectionResponse } from '../utils/diagnosis';
 import { friendlyError, voiceUnavailableMessage } from '../utils/errors';
 
 let idCounter = 0;
@@ -165,7 +167,7 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
         stream.getTracks().forEach((track) => track.stop());
         setIsRecording(false);
         const type = recorder.mimeType || 'audio/webm';
-        await processVoiceBlob(new Blob(audioChunksRef.current, { type }));
+        await processVoiceBlob(await toWav(new Blob(audioChunksRef.current, { type })));
       };
       recorder.start();
       setIsRecording(true);
@@ -315,51 +317,26 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
         formData.append('file', blob, uploadName);
       }
 
-      const data = await api.upload<any>(`disease?language=${language}`, formData);
-      const isHealthy = data.is_healthy;
-
-      let answerText = '';
-      if (language === 'kn') {
-        answerText = isHealthy
-          ? `✅ **ಪರಿಶೀಲನೆ ಪೂರ್ಣಗೊಂಡಿದೆ - ಆರೋಗ್ಯಕರ ಬೆಳೆ!**\n\n🌾 ಬೆಳೆ: **${data.crop}**\n🔍 ಸ್ಥಿತಿ: **${data.disease_name}**\n📊 ನಿಖರತೆ: **${Math.round(data.confidence * 100)}%**\n\nಎಲೆಯು ನೈಸರ್ಗಿಕ ಹಸಿರು ಬಣ್ಣವನ್ನು ಹೊಂದಿದ್ದು, ಯಾವುದೇ ಶಿಲೀಂಧ್ರ ಅಥವಾ ಕೀಟ ರೋಗದ ಲಕ್ಷಣಗಳು ಕಂಡುಬಂದಿಲ್ಲ.`
-          : `⚠️ **ರೋಗ ಪತ್ತೆಯಾಗಿದೆ!**\n\n🌾 ಬೆಳೆ: **${data.crop}**\n🔬 ರೋಗದ ಹೆಸರು: **${data.disease_name}**\n🚨 ತೀವ್ರತೆ: **${data.severity.toUpperCase()}**\n📊 ನಿಖರತೆ: **${Math.round(data.confidence * 100)}%**\n\n**ಪ್ರಮುಖ ಲಕ್ಷಣಗಳು:**\n${data.symptoms.map((s: string) => '• ' + s).join('\n')}\n\n**ವಿಶ್ವವಿದ್ಯಾಲಯ ಶಿಫಾರಸು ಮಾಡಿದ ಚಿಕಿತ್ಸೆಗಳು:**\n${data.treatments.map((t: any, i: number) => `${i + 1}. **${t.title}** (${t.category}): ${t.description}`).join('\n')}`;
-      } else if (language === 'hi') {
-        answerText = isHealthy
-          ? `✅ **जांच पूरी हुई - स्वस्थ फसल!**\n\n🌾 फसल: **${data.crop}**\n🔍 स्थिति: **${data.disease_name}**\n📊 सटीकता: **${Math.round(data.confidence * 100)}%**\n\nपत्तियां पूरी तरह स्वस्थ हैं, कोई फफूंद या बीमारी नहीं पाई गई।`
-          : `⚠️ **बीमारी की पहचान हुई!**\n\n🌾 फसल: **${data.crop}**\n🔬 रोग: **${data.disease_name}**\n🚨 गंभीरता: **${data.severity.toUpperCase()}**\n📊 सटीकता: **${Math.round(data.confidence * 100)}%**\n\n**प्रमुख लक्षण:**\n${data.symptoms.map((s: string) => '• ' + s).join('\n')}\n\n**अनुशंसित उपचार:**\n${data.treatments.map((t: any, i: number) => `${i + 1}. **${t.title}** (${t.category}): ${t.description}`).join('\n')}`;
-      } else if (language === 'te') {
-        answerText = isHealthy
-          ? `✅ **పరీక్ష పూర్తయింది - ఆరోగ్యకరమైన పంట!**\n\n🌾 పంట: **${data.crop}**\n🔍 స్థితి: **${data.disease_name}**\n📊 ఖచ్చితత్వం: **${Math.round(data.confidence * 100)}%**\n\nఎటువంటి తెగులు లేదా వ్యాధి లక్షణాలు లేవు.`
-          : `⚠️ **తెగులు గుర్తించబడింది!**\n\n🌾 పంట: **${data.crop}**\n🔬 తెగులు పేరు: **${data.disease_name}**\n🚨 తీవ్రత: **${data.severity.toUpperCase()}**\n📊 ఖచ్చితత్వం: **${Math.round(data.confidence * 100)}%**\n\n**ప్రధాన లక్షణాలు:**\n${data.symptoms.map((s: string) => '• ' + s).join('\n')}\n\n**నివారణ చర్యలు:**\n${data.treatments.map((t: any, i: number) => `${i + 1}. **${t.title}** (${t.category}): ${t.description}`).join('\n')}`;
-      } else {
-        answerText = isHealthy
-          ? `✅ **Crop Leaf Analysis Complete - Healthy Plant!**\n\n🌾 Crop: **${data.crop}**\n🔍 Status: **${data.disease_name}**\n📊 Confidence: **${Math.round(data.confidence * 100)}%**\n\nThe leaf exhibits normal chlorophyll density and healthy vegetative tissue. No fungal lesions or insect pathologies were detected.`
-          : `⚠️ **Plant Disease Detected!**\n\n🌾 Crop: **${data.crop}**\n🔬 Pathology: **${data.disease_name}**\n🚨 Severity: **${data.severity.toUpperCase()}**\n📊 Confidence: **${Math.round(data.confidence * 100)}%**\n\n**Observed Symptoms:**\n${data.symptoms.map((s: string) => '• ' + s).join('\n')}\n\n**University-Recommended Treatments:**\n${data.treatments.map((t: any, i: number) => `${i + 1}. **${t.title}** (${t.category}): ${t.description}`).join('\n')}`;
-      }
-
-      const assistantMsgId = newId();
+      const data = await api.upload<DiseaseDetectionResponse>(`disease?language=${language}`, formData);
       const assistantMsg: Message = {
-        id: assistantMsgId,
+        id: newId(),
         role: 'assistant',
-        content: answerText,
-        citations: data.citations || [],
-        recommendedProducts: data.recommended_products,
+        content: diagnosisMessage(data, language, t.healthyPlant),
+        language,
+        citations: data.citations,
         modelUsed: 'vision-leaf-diagnostics',
-        sourcesFound: true,
+        sourcesFound: data.citations.length > 0,
         timestamp: new Date(),
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-    } catch {
+    } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
           id: newId(),
           role: 'assistant',
-          content:
-            language === 'kn'
-              ? 'ಕ್ಷಮಿಸಿ, ಎಲೆಯ ಫೋಟೋವನ್ನು ವಿಶ್ಲೇಷಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಸ್ಪಷ್ಟವಾದ ಫೋಟೋವನ್ನು ಮತ್ತೆ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.'
-              : 'Sorry, could not analyze the leaf image. Please try uploading a clearer photo.',
+          content: friendlyError(err, language),
           sourcesFound: false,
           timestamp: new Date(),
         },
@@ -374,37 +351,34 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
     submitQuery(query);
   };
 
-  const sampleQuestions = [
-    language === 'kn'
-      ? 'ದಾವಣಗೆರೆ ಮಾರುಕಟ್ಟೆಯಲ್ಲಿ ರಾಗಿ ಬೆಲೆ ಎಷ್ಟು?'
-      : language === 'hi'
-        ? 'कोलार मंडी में टमाटर का भाव क्या है?'
-        : language === 'te'
-          ? 'గుంటూరు మార్కెట్లో మిరప ధర ఎంత?'
-          : 'What is the APMC price of cotton in Raichur?',
-    language === 'kn'
-      ? 'ಟೊಮೆಟೊ ಎಲೆ ಮುದುರು ರೋಗಕ್ಕೆ ಏನು ಔಷಧ?'
-      : language === 'hi'
-        ? 'टमाटर के मरोड़िया रोग की दवा क्या है?'
-        : language === 'te'
-          ? 'టమోటా ఆకు ముడత నివారణ ఏమిటి?'
-          : 'What is the remedy for tomato leaf curl?',
-    language === 'kn'
-      ? 'ಮೆಣಸಿನಕಾಯಿ ಮುರಡ ರೋಗ ನಿವಾರಣೆ ಹೇಗೆ?'
-      : language === 'hi'
-        ? 'मिर्च में थ्रिप्स और मरोड़िया का उपाय'
-        : language === 'te'
-          ? 'మిరపలో తామర పురుగుల నివారణ చర్యలు'
-          : 'How to control chilli thrips & murda?',
-    language === 'kn'
-      ? 'ಹತ್ತಿಯ ಕಾಯಿಕೊರಕ ಹುಳು ನಿಯಂತ್ರಣ ಹೇಗೆ?'
-      : language === 'hi'
-        ? 'कपास की गुलाबी सुंडी का नियंत्रण'
-        : language === 'te'
-          ? 'పత్తిలో గులాబీ రంగు పురుగు నివారణ'
-          : 'Pink bollworm control in cotton',
-    t.sampleQuestion2,
-  ];
+  // Only topics the indexed books cover, so tapping a sample shows a real, sourced answer.
+  const SAMPLES: Record<typeof language, string[]> = {
+    kn: [
+      'ರಾಗಿ ಬೆಂಕಿ ರೋಗಕ್ಕೆ ಯಾವ ಔಷಧ ಸಿಂಪಡಿಸಬೇಕು?',
+      'ತೆಂಗಿನ ಮರದ ಕೀಟ ನಿಯಂತ್ರಣ ಹೇಗೆ?',
+      'ಭತ್ತದ ಬೆಳೆಗೆ ಗೊಬ್ಬರ ಎಷ್ಟು ಹಾಕಬೇಕು?',
+      'ಮಣ್ಣು ಪರೀಕ್ಷೆ ಏಕೆ ಮಾಡಿಸಬೇಕು?',
+    ],
+    hi: [
+      'रागी में झुलसा रोग कैसे रोकें?',
+      'नारियल में कीट नियंत्रण कैसे करें?',
+      'धान में खाद कितनी डालें?',
+      'मिट्टी की जाँच क्यों करानी चाहिए?',
+    ],
+    te: [
+      'రాగి పంటలో అగ్గి తెగులు ఎలా నివారించాలి?',
+      'కొబ్బరిలో పురుగుల నివారణ ఎలా?',
+      'వరికి ఎరువులు ఎంత వేయాలి?',
+      'నేల పరీక్ష ఎందుకు చేయించాలి?',
+    ],
+    en: [
+      'How to control ragi blast disease?',
+      'How to control pests in coconut?',
+      'How much fertilizer for paddy?',
+      'Why should I test my soil?',
+    ],
+  };
+  const sampleQuestions = SAMPLES[language];
 
   return (
     <div
@@ -894,12 +868,12 @@ export const Chat: React.FC<ChatProps> = ({ setCurrentTab }) => {
                       <ShoppingCart size={15} color="var(--primary-700)" />
                       <span>
                         {language === 'kn'
-                          ? 'ಶಿಫಾರಸು ಮಾಡಿದ ಔಷಧಿಗಳು & ಆನ್‌ಲೈನ್ ಲಿಂಕ್‌ಗಳು'
+                          ? 'ಸಂಬಂಧಿತ ಕೃಷಿ ಪರಿಕರಗಳ ವಿಧ'
                           : language === 'hi'
-                            ? 'अनुशंसित उत्पाद व ऑनलाइन स्टोर लिंक'
+                            ? 'संबंधित कृषि सामग्री के प्रकार'
                             : language === 'te'
-                              ? 'సిఫార్సు చేయబడిన మందులు మరియు కొనుగోలు లింకులు'
-                              : 'Verified Agro Inputs & Direct Online Stores'}
+                              ? 'సంబంధిత వ్యవసాయ సామగ్రి రకాలు'
+                              : 'Related input types'}
                       </span>
                     </div>
 

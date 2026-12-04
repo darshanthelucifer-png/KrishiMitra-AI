@@ -36,7 +36,28 @@ Android app (React + Capacitor)  ──HTTPS + JWT──▶  FastAPI backend ─
 - `backend/app/services/rag_service.py`: the grounding pipeline. It contains the greeting check, retrieval, the relevance gate (score, same crop, term overlap, dedupe), and generation with a prompt-injection guard.
 - `backend/app/services/disease_service.py`: the honest diagnosis flow.
 
-## Run locally
+## Quick start on any computer (models run locally, no paid API)
+
+Needs Python 3.10-3.12, Node 20+, about 5 GB free disk and 8 GB RAM.
+Models run with onnxruntime (no PyTorch, no GPU).
+Everything is stored inside the project folder, so clone it onto a drive with space.
+
+```bash
+python scripts/setup_local.py     # once: virtualenv, packages, models, knowledge base, npm install
+python scripts/run_local.py       # backend + web app at http://localhost:5173
+```
+
+What differs in local mode (`INFERENCE_MODE=local`):
+
+| Part | Local model | Limit |
+|---|---|---|
+| Search and reranking | bge-m3, bge-reranker-v2-m3 (int8) | Replies are slow on a CPU; the first question loads the models. |
+| Answers | No chat LLM: the app quotes the best book passage | The books are Kannada. Kannada and English questions work; Hindi and Telugu questions usually get "not sure". |
+| Voice out | MMS-TTS (kn, hi, te, en), ONNX copy | One neutral voice, no emotion presets. A long answer takes about 30 s on a laptop CPU. Licence: CC-BY-NC (non-commercial). |
+| Voice in | whisper-small (int8) | Weak for Kannada and Telugu: expect wrong words. Needs 16-bit WAV (the web app converts). |
+| Leaf check | The classifier only | It knows PlantVillage crops only (not ragi, paddy, arecanut); no symptom description. |
+
+## Run locally (Hugging Face API mode)
 
 Requirements: Python **3.11** (chromadb has no wheels for 3.13+ yet), Node 20+, and a Hugging Face token. The token must be a **fine-grained token with "Make calls to Inference Providers"** permission; without it, every model call returns 403.
 

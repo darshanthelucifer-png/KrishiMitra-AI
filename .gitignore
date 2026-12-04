@@ -86,3 +86,12 @@ Thumbs.db
 
 # Generated at runtime
 data/audio_cache/
+
+# Local model cache (INFERENCE_MODE=local)
+/backend/model_cache/
+
+.setup-tmp/
+data/local_index/
+.venv-local/
+.venv312/
+test_outputs/

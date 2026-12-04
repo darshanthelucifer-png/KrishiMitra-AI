@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageSquare, ScanLine, CloudSun, BookOpen, ArrowRight, ShieldCheck, Sparkles } from 'lucide-react';
+import { MessageSquare, ScanLine, CloudSun, BookOpen, ArrowRight, Sparkles } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { translations } from '../utils/translations';
 
@@ -18,9 +18,6 @@ export const Home: React.FC<HomeProps> = ({ setCurrentTab }) => {
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginBottom: '12px' }}>
           <span className="badge badge-gold">
             <Sparkles size={14} /> AI Powered
-          </span>
-          <span className="badge badge-green">
-            <ShieldCheck size={14} /> 100% Free & Secure
           </span>
         </div>
 

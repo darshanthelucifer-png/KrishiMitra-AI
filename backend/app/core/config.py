@@ -1,5 +1,6 @@
 import secrets
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -36,6 +37,19 @@ class Settings(BaseSettings):
     )
     hf_chat_url: str = Field(default="https://router.huggingface.co/v1/chat/completions")
     hf_inference_base_url: str = Field(default="https://router.huggingface.co/hf-inference/models")
+
+    inference_mode: str = Field(
+        default="hf", description="'hf' = Hugging Face API; 'local' = run the models on this computer"
+    )
+    model_dir: str = Field(default="", description="Local model cache (default: backend/model_cache)")
+    # ONNX copies run by onnxruntime in local mode (int8 where available).
+    local_embedding_repo: str = Field(default="Xenova/bge-m3")
+    local_reranker_repo: str = Field(default="onnx-community/bge-reranker-v2-m3-ONNX")
+    local_tts_repo: str = Field(default="willwade/mms-tts-multilingual-models-onnx")
+    local_stt_model: str = Field(default="onnx-community/whisper-small", description="Local speech-to-text")
+    local_classifier_repo: str = Field(
+        default="onnx-community/mobilenet_v2_1.0_224-plant-disease-identification-ONNX"
+    )
 
     db_provider: str = Field(default="postgresql", description="Swappable DB provider flag")
     vector_provider: str = Field(default="chromadb", description="Swappable vector store provider flag")
@@ -104,7 +118,7 @@ class Settings(BaseSettings):
         default="data/audio_cache", description="Directory to cache synthesized speech audio"
     )
     max_spoken_words: int = Field(
-        default=60, description="Max word count for synthesized spoken response (~35-40 seconds)"
+        default=110, description="Max words spoken aloud (long enough to include the control measures)"
     )
     enable_asr_spell_check: bool = Field(default=True, description="Enable post-ASR spelling normalization")
 
@@ -139,6 +153,18 @@ class Settings(BaseSettings):
     max_request_bytes: int = Field(default=26 * 1024 * 1024, description="Hard cap on request body size")
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    @property
+    def is_local(self) -> bool:
+        return self.inference_mode.lower() == "local"
+
+    @property
+    def model_cache_path(self) -> Path:
+        return Path(self.model_dir) if self.model_dir else Path(__file__).resolve().parents[2] / "model_cache"
+
+    @property
+    def stt_models(self) -> tuple[str, ...]:
+        return (self.local_stt_model,) if self.is_local else (self.stt_model, self.stt_fallback_model)
 
     @property
     def is_production(self) -> bool:

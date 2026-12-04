@@ -33,3 +33,5 @@ htmlcov/
 venv/
 .idea
 .vscode
+model_cache/
+.venv*/

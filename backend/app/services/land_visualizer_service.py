@@ -60,7 +60,6 @@ SOIL_CATALOG = {
                 "expected_yield": "16 - 20 Quintals / Acre",
                 "seed_rate": "4 kg / Acre",
                 "spacing": "30 cm × 10 cm",
-                "est_profit": "₹38,000 - ₹52,000 / Acre",
                 "crop_color": (34, 139, 34),
                 "pattern": "millet_stalks",
             },
@@ -73,7 +72,6 @@ SOIL_CATALOG = {
                 "expected_yield": "12 - 15 Quintals / Acre",
                 "seed_rate": "45 - 50 kg Pods / Acre",
                 "spacing": "30 cm × 15 cm",
-                "est_profit": "₹45,000 - ₹62,000 / Acre",
                 "crop_color": (46, 160, 67),
                 "pattern": "bush_canopy",
             },
@@ -86,7 +84,6 @@ SOIL_CATALOG = {
                 "expected_yield": "8 - 11 Quintals / Acre",
                 "seed_rate": "6 - 8 kg / Acre",
                 "spacing": "90 cm × 30 cm",
-                "est_profit": "₹42,000 - ₹58,000 / Acre",
                 "crop_color": (30, 120, 45),
                 "pattern": "tall_shrub",
             },
@@ -113,7 +110,6 @@ SOIL_CATALOG = {
                 "expected_yield": "12 - 16 Quintals / Acre",
                 "seed_rate": "1.5 kg / Acre",
                 "spacing": "90 cm × 60 cm",
-                "est_profit": "₹55,000 - ₹75,000 / Acre",
                 "crop_color": (40, 145, 55),
                 "pattern": "cotton_shrub",
             },
@@ -126,7 +122,6 @@ SOIL_CATALOG = {
                 "expected_yield": "9 - 12 Quintals / Acre",
                 "seed_rate": "25 - 30 kg / Acre",
                 "spacing": "30 cm × 10 cm",
-                "est_profit": "₹36,000 - ₹48,000 / Acre",
                 "crop_color": (50, 150, 60),
                 "pattern": "bush_canopy",
             },
@@ -139,7 +134,6 @@ SOIL_CATALOG = {
                 "expected_yield": "8 - 10 Quintals / Acre",
                 "seed_rate": "3 kg / Acre",
                 "spacing": "60 cm × 30 cm",
-                "est_profit": "₹32,000 - ₹45,000 / Acre",
                 "crop_color": (55, 165, 45),
                 "pattern": "sunflower",
             },
@@ -166,7 +160,6 @@ SOIL_CATALOG = {
                 "expected_yield": "25 - 32 Quintals / Acre",
                 "seed_rate": "2 kg / Acre (SRI)",
                 "spacing": "25 cm × 25 cm",
-                "est_profit": "₹48,000 - ₹68,000 / Acre",
                 "crop_color": (60, 175, 45),
                 "pattern": "paddy_tufts",
             },
@@ -179,7 +172,6 @@ SOIL_CATALOG = {
                 "expected_yield": "28 - 35 Quintals / Acre",
                 "seed_rate": "7 - 8 kg / Acre",
                 "spacing": "60 cm × 20 cm",
-                "est_profit": "₹35,000 - ₹50,000 / Acre",
                 "crop_color": (45, 155, 40),
                 "pattern": "millet_stalks",
             },
@@ -192,7 +184,6 @@ SOIL_CATALOG = {
                 "expected_yield": "14 - 18 Quintals / Acre (Dry)",
                 "seed_rate": "250g / Acre (Seedlings)",
                 "spacing": "60 cm × 45 cm",
-                "est_profit": "₹70,000 - ₹1,10,000 / Acre",
                 "crop_color": (35, 140, 50),
                 "pattern": "bush_canopy",
             },
@@ -320,15 +311,13 @@ class LandVisualizerService:
         # Assumptions and sources
         assumptions = [
             "ಭೂಮಿಯ ಆಯಾಮಗಳನ್ನು ಸಮತಟ್ಟಾದ ಕೃಷಿ ಕ್ಷೇತ್ರದ ಸರಾಸರಿ ಅನುಪಾತದೊಂದಿಗೆ ಲೆಕ್ಕಹಾಕಲಾಗಿದೆ (Calculated using standard metric farm parcels).",
-            "ಬೆಳೆ ಇಳುವರಿ ಮತ್ತು ಲಾಭದ ಅಂದಾಜನ್ನು ಶಿಫಾರಸು ಮಾಡಿದ ಕೃಷಿ ಪದ್ಧತಿಗಳ (RPP) ಆಧಾರದ ಮೇಲೆ ನೀಡಲಾಗಿದೆ.",
+            "ಬೆಳೆ ಇಳುವರಿ ಸಂಖ್ಯೆಗಳು ಸಾಮಾನ್ಯ ಅಂದಾಜು ಮಾತ್ರ; ಕೃಷಿ ಅಧಿಕಾರಿಯೊಂದಿಗೆ ಪರಿಶೀಲಿಸಿ.",
             "ISRIC SoilGrids ಮಣ್ಣಿನ ಭೌತಿಕ ದತ್ತಾಂಶವು 0-30 ಸೆಂ.ಮೀ ಕೃಷಿ ಮೇಲ್ಮಣ್ಣಿನ ಮಾದರಿಯನ್ನು ಆಧರಿಸಿದೆ.",
             "ಹನಿ ನೀರಾವರಿ ಪೈಪ್‌ಲೈನ್ ಮತ್ತು ಬದುವಿನ ಮರಗಳನ್ನು ಸ್ಥಳೀಯ ಇಳಿಜಾರು ಮತ್ತು ನೀರು ನಿರ್ವಹಣೆಗೆ ಅನುಗುಣವಾಗಿ ವಿನ್ಯಾಸಗೊಳಿಸಲಾಗಿದೆ.",
         ]
         sources_cited = [
             "ISRIC World Soil Information - SoilGrids 2.0 (Global Gridded Soil Information System)",
             "Open-Meteo Global Numerical Weather & Climate Forecasts",
-            "University of Agricultural Sciences (UAS) Bangalore - Package of Practices for Field & Horticultural Crops",
-            "ICAR - Indian Institute of Soil Science (IISS) Bhopal - Soil Quality Guidelines",
         ]
 
         disclaimer_text = (
@@ -373,14 +362,12 @@ class LandVisualizerService:
                 "expected_yield": active_crop_legacy["expected_yield"],
                 "seed_rate": active_crop_legacy["seed_rate"],
                 "spacing": active_crop_legacy["spacing"],
-                "est_profit": active_crop_legacy["est_profit"],
             },
             "top_crops": [
                 {
                     "name": c.get(f"crop_{language}", c["crop"]),
                     "duration": c["duration_days"],
                     "yield": c["expected_yield"],
-                    "profit": c["est_profit"],
                 }
                 for c in recommended_crops_legacy
             ],
@@ -641,7 +628,6 @@ class LandVisualizerService:
                     fertilizer_schedule="150:75:75 kg NPK/ಹಾಗೂ 20 ಕೆ.ಜಿ ಜಿಂಕ್ ಸಲ್ಫೇಟ್ (3 ಕಂತುಗಳಲ್ಲಿ)",
                     irrigation_needs="ಹನಿ ನೀರಾವರಿ (ಪ್ರತಿ 4-5 ದಿನಗಳಿಗೊಮ್ಮೆ 25-30 ಮಿ.ಮೀ ನೀರು)",
                     expected_yield="14 - 18 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
-                    estimated_net_profit="₹55,000 - ₹75,000 / ಎಕರೆ",
                     rationale="ಜೇಡಿ ಮಣ್ಣಿನ ಹೆಚ್ಚಿನ ತೇವಾಂಶ ಧಾರಣ ಶಕ್ತಿಯು ಹತ್ತಿ ಬೆಳೆಗೆ ನೈಸರ್ಗಿಕವಾಗಿ ಪೂರಕವಾಗಿದೆ.",
                 ),
                 CropPlanRecommendation(
@@ -658,7 +644,6 @@ class LandVisualizerService:
                     fertilizer_schedule="10:25:0 kg NPK/ಎಕರೆಗೆ (ಬೀಜೋಪಚಾರಕ್ಕೆ ರೈಜೋಬಿಯಂ ಜೈವಿಕ ಗೊಬ್ಬರ)",
                     irrigation_needs="ಕಡಿಮೆ ನೀರು (ಹೂವಾಡುವ ಮತ್ತು ಕಾಯಿ ಕಟ್ಟುವ ಹಂತದಲ್ಲಿ 1-2 ರಕ್ಷಣಾತ್ಮಕ ನೀರಾವರಿ)",
                     expected_yield="9 - 12 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
-                    estimated_net_profit="₹38,000 - ₹48,000 / ಎಕರೆ",
                     rationale="ಕಪ್ಪು ಮಣ್ಣಿನಲ್ಲಿ ಉಳಿದ ತೇವಾಂಶವನ್ನು ಬಳಸಿಕೊಂಡು ರಬಿ ಹಂಗಾಮಿನಲ್ಲಿ ಅತ್ಯುತ್ತಮ ಇಳುವರಿ ನೀಡುತ್ತದೆ.",
                 ),
                 CropPlanRecommendation(
@@ -673,7 +658,6 @@ class LandVisualizerService:
                     fertilizer_schedule="60:90:60 kg NPK + 10 kg ಬೋರಾನ್ ಲಘು ಪೋಷಕಾಂಶ",
                     irrigation_needs="ಪ್ರತಿ 8-10 ದಿನಕ್ಕೊಮ್ಮೆ ಹನಿ ನೀರಾವರಿ",
                     expected_yield="8 - 11 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
-                    estimated_net_profit="₹32,000 - ₹44,000 / ಎಕರೆ",
                     rationale="ಆಳವಾದ ಬೇರು ವ್ಯವಸ್ಥೆಯು ಮಣ್ಣಿನ ಕೆಳಸ್ತರದಿಂದ ಪೋಷಕಾಂಶಗಳನ್ನು ಹೀರಿಕೊಳ್ಳಲು ಸಹಕಾರಿ.",
                 ),
             ]
@@ -691,7 +675,6 @@ class LandVisualizerService:
             fertilizer_schedule="50:40:25 kg NPK/ಎಕರೆಗೆ + 5 ಟನ್ ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ",
             irrigation_needs="ಮಳೆಯಾಶ್ರಿತ / ಮಳೆ ಕೈಕೊಟ್ಟಾಗ 1-2 ಲಘು ರಕ್ಷಣಾತ್ಮಕ ನೀರಾವರಿ",
             expected_yield="18 - 22 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
-            estimated_net_profit="₹42,000 - ₹56,000 / ಎಕರೆ",
             rationale="ಕೆಂಪು ಗೋಡು ಮಣ್ಣಿನ ಲಘು ಆಮ್ಲೀಯತೆ ಮತ್ತು ಉತ್ತಮ ಬಸಿದುಹೋಗುವ ಗುಣಕ್ಕೆ ರಾಗಿ ಸೂಕ್ತ ಬೆಳೆ.",
         )
 
@@ -705,7 +688,6 @@ class LandVisualizerService:
             fertilizer_schedule="25:50:25 kg NPK + ಎಕರೆಗೆ 200 ಕೆಜಿ ಜಿಪ್ಸಮ್ (ಕಾಯಿ ಕಟ್ಟುವ ಹಂತದಲ್ಲಿ)",
             irrigation_needs="ಮರಳು ಮಣ್ಣಿನಲ್ಲಿ ಲಘು ತೇವಾಂಶ ಅಗತ್ಯ (ಹೂವಾಡುವಾಗ ನೀರು ನಿಲ್ಲಬಾರದು)",
             expected_yield="12 - 16 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ",
-            estimated_net_profit="₹48,000 - ₹64,000 / ಎಕರೆ",
             rationale="ಮರಳು ಮಿಶ್ರಿತ ಕೆಂಪು ಮಣ್ಣು ಕಡಲೆಕಾಯಿ ಕಾಯಿಗಳು ಭೂಮಿಯೊಳಗೆ ಸುಲಭವಾಗಿ ಇಳಿಯಲು (Pegging) ನೆರವಾಗುತ್ತದೆ.",
         )
 
@@ -714,7 +696,6 @@ class LandVisualizerService:
             ("ಬ್ಯಾಡಗಿ ಮೆಣಸಿನಕಾಯಿ (ಹೈಬ್ರಿಡ್)" if is_borewell else "ತೊಗರಿ (ಬಿಆರ್‌ಜಿ-2)") if is_kn else c3_crop
         )
         c3_yield = "15 - 18 ಕ್ವಿಂಟಾಲ್ (ಒಣ ಮೆಣಸು)" if is_borewell else "9 - 12 ಕ್ವಿಂಟಾಲ್ / ಎಕರೆ"
-        c3_profit = "₹70,000 - ₹1,10,000 / ಎಕರೆ" if is_borewell else "₹40,000 - ₹55,000 / ಎಕರೆ"
 
         c3 = CropPlanRecommendation(
             rank=3,
@@ -726,8 +707,7 @@ class LandVisualizerService:
             fertilizer_schedule="100:50:50 kg NPK (ಹನಿ ನೀರಾವರಿ ಜೊತೆ ಫರ್ಟಿಗೇಷನ್)",
             irrigation_needs="ಹನಿ ನೀರಾವರಿ (Drip lateral lines @ 1.2m interval)",
             expected_yield=c3_yield,
-            estimated_net_profit=c3_profit,
-            rationale="ಕೊಳೆವೆಬಾವಿ ಲಭ್ಯವಿದ್ದಲ್ಲಿ ತೋಟಗಾರಿಕೆ ಬೆಳೆಯಾಗಿ ಹೆಚ್ಚಿನ ಲಾಭಾಂಶ ತಂದುಕೊಡುತ್ತದೆ.",
+            rationale="ಕೊಳೆವೆಬಾವಿ ಲಭ್ಯವಿದ್ದಲ್ಲಿ ತೋಟಗಾರಿಕೆ ಬೆಳೆಯಾಗಿ ಪರಿಗಣಿಸಬಹುದು.",
         )
 
         return [c1, c2, c3]
