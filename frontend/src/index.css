@@ -710,3 +710,15 @@ h4,
   font-size: 0.75rem;
   color: var(--text-muted);
 }
+
+/* Narrow phones: keep language and logout on screen. */
+@media (max-width: 560px) {
+  .nav-phone,
+  .brand-subtitle {
+    display: none;
+  }
+  .brand-title {
+    white-space: nowrap;
+    font-size: 1rem;
+  }
+}

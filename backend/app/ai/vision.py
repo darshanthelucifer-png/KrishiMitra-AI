@@ -8,6 +8,7 @@ showing it with a confidence number misleads farmers. If the classifier is down,
 """
 
 import base64
+import re
 from dataclasses import dataclass
 
 from app.ai import hf_client
@@ -32,10 +33,13 @@ class Prediction:
 def parse_label(label: str) -> tuple[str | None, str]:
     """'Tomato___Early_blight' -> ('Tomato', 'Early blight'); 'Tomato with Late Blight' likewise."""
     clean = label.replace(",", " ").strip()
+    healthy = re.fullmatch(r"Healthy (.+?)(?: Plant)?", clean)
+    if healthy:
+        return healthy.group(1).strip(), "Healthy"
     for sep in ("___", " with ", "__"):
         if sep in clean:
             crop, disease = clean.split(sep, 1)
-            return crop.replace("_", " ").strip().title(), disease.replace("_", " ").strip().capitalize()
+            return (crop.replace("_", " ").strip().title(), disease.replace("_", " ").strip().capitalize())
     return None, clean.replace("_", " ").strip().capitalize()
 
 

@@ -1,5 +1,9 @@
 import os
 
+os.environ["INFERENCE_MODE"] = "hf"  # tests mock models; a local-mode .env must not leak in
+
+import os
+
 # Ensure tests use an in-memory SQLite database without requiring local PostgreSQL
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
@@ -7,20 +11,30 @@ from app.core.config import get_settings
 
 get_settings.cache_clear()
 
-import importlib.util
+import importlib
 
 import pytest
 
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "requires_kb: needs chromadb and an ingested knowledge base")
+    config.addinivalue_line("markers", "requires_kb: integration test; set RUN_KB_TESTS=1 to run it")
+
+
+def _knowledge_base_ready() -> bool:
+    if os.environ.get("RUN_KB_TESTS") != "1":
+        return False
+    try:
+        importlib.import_module("chromadb")  # installed is not enough: OS policy can block it
+    except ImportError:
+        return False
+    return True
 
 
 def pytest_collection_modifyitems(config, items):
-    """Skip knowledge-base tests when chromadb is not installed (they cannot pass without it)."""
-    if importlib.util.find_spec("chromadb") is not None:
+    """These need chromadb, an ingested knowledge base and working hosted models."""
+    if _knowledge_base_ready():
         return
-    skip = pytest.mark.skip(reason="chromadb not installed: knowledge base unavailable")
+    skip = pytest.mark.skip(reason="integration test: needs chromadb, ingested books and model access")
     for item in items:
         if "requires_kb" in item.keywords:
             item.add_marker(skip)
@@ -41,9 +55,7 @@ from app.models.user import User
 TEST_DATABASE_URL = "sqlite:///:memory:"
 
 test_engine = create_engine(
-    TEST_DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
+    TEST_DATABASE_URL, connect_args={"check_same_thread": False}, poolclass=StaticPool
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 
@@ -104,10 +116,7 @@ def client(db_session: Session):
 def test_user(db_session: Session) -> dict:
     """Fixture that seeds an active test user and returns user info + auth headers."""
     phone = "9876543210"
-    user = User(
-        phone=phone,
-        hashed_password=hash_password("securepassword123"),
-    )
+    user = User(phone=phone, hashed_password=hash_password("securepassword123"))
     db_session.add(user)
     db_session.commit()
     db_session.refresh(user)

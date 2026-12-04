@@ -33,18 +33,11 @@ from app.ai.asr_normalizer import (
     normalize_asr_spelling_with_llm,
     save_cached_audio,
 )
-from app.ai.emotion import (
-    DEFAULT_PRESET,
-    classify_emotion_preset,
-    get_emotion_caption,
-)
+from app.ai.emotion import DEFAULT_PRESET, classify_emotion_preset, get_emotion_caption
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.schemas.chat import ChatRequest
-from app.schemas.voice import (
-    TranscriptionResponse,
-    VoiceQueryResponse,
-)
+from app.schemas.voice import TranscriptionResponse, VoiceQueryResponse
 from app.services.rag_service import RAGService
 
 logger = get_logger(__name__)
@@ -128,10 +121,7 @@ class VoiceService:
     """
 
     async def transcribe_audio(
-        self,
-        audio_bytes: bytes,
-        filename: str = "audio.wav",
-        language_hint: str = "auto",
+        self, audio_bytes: bytes, filename: str = "audio.wav", language_hint: str = "auto"
     ) -> TranscriptionResponse:
         """
         Transcribes speech into text using Indic Conformer / Whisper with post-ASR spelling cleanup.
@@ -159,9 +149,7 @@ class VoiceService:
                     token = settings.hf_token if settings.hf_token else None
                     client = Client(settings.stt_space_url, hf_token=token)
                     result = client.predict(
-                        audio=handle_file(tmp_f_path),
-                        language=resolved_lang,
-                        api_name="/predict",
+                        audio=handle_file(tmp_f_path), language=resolved_lang, api_name="/predict"
                     )
                     if isinstance(result, str) and result.strip():
                         raw_transcript = result.strip()
@@ -174,9 +162,13 @@ class VoiceService:
 
         # 2. Attempt Hugging Face Inference API (Primary: indic-conformer, Fallback: whisper-large-v3)
         if not raw_transcript:
-            for model_id in (settings.stt_model, settings.stt_fallback_model):
+            for model_id in settings.stt_models:
                 resp = await hf_client.post_model(
-                    model_id, content=audio_bytes, content_type="audio/wav", timeout=30.0
+                    model_id,
+                    content=audio_bytes,
+                    content_type="audio/wav",
+                    timeout=30.0,
+                    language=None if language_hint == "auto" else language_hint,
                 )
                 try:
                     data = resp.json() if resp is not None else None
@@ -196,8 +188,7 @@ class VoiceService:
 
         # 4. Post-ASR spelling cleanup step (strictly preserves facts)
         cleaned_transcript, was_modified = await normalize_asr_spelling_with_llm(
-            text=raw_transcript,
-            language=resolved_lang,
+            text=raw_transcript, language=resolved_lang
         )
 
         return TranscriptionResponse(
@@ -264,11 +255,7 @@ class VoiceService:
 
                 token = settings.hf_token if settings.hf_token else None
                 client = Client(settings.tts_space_url, hf_token=token)
-                result_path = client.predict(
-                    prompt=chosen_caption,
-                    text=spoken_text,
-                    api_name="/predict",
-                )
+                result_path = client.predict(prompt=chosen_caption, text=spoken_text, api_name="/predict")
                 if result_path and isinstance(result_path, str):
                     from pathlib import Path
 
@@ -312,10 +299,7 @@ class VoiceService:
         )
 
     async def process_voice_query(
-        self,
-        audio_bytes: bytes,
-        filename: str = "voice_query.wav",
-        language_hint: str = "auto",
+        self, audio_bytes: bytes, filename: str = "voice_query.wav", language_hint: str = "auto"
     ) -> VoiceQueryResponse:
         """
         Executes the complete hands-free speech-to-speech advisory loop:
@@ -324,9 +308,7 @@ class VoiceService:
         """
         # Step 1: Transcribe Speech & Clean Phonetic Spelling
         stt_result = await self.transcribe_audio(
-            audio_bytes=audio_bytes,
-            filename=filename,
-            language_hint=language_hint,
+            audio_bytes=audio_bytes, filename=filename, language_hint=language_hint
         )
 
         # Step 2: Answer via Grounded Multilingual RAG
@@ -359,7 +341,7 @@ class VoiceService:
             audio_base64=audio_b64,
             cached=synthesis_output.cached if synthesis_output else False,
             model_stt=stt_result.model,
-            model_tts=synthesis_output.model_name if synthesis_output else "unavailable",
+            model_tts=(synthesis_output.model_name if synthesis_output else "unavailable"),
         )
 
 

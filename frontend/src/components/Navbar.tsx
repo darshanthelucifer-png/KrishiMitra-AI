@@ -88,7 +88,9 @@ export const Navbar: React.FC<NavbarProps> = ({ currentTab, setCurrentTab }) => 
               title={`Logged in as ${user?.phone}`}
             >
               <UserIcon size={18} />
-              <span style={{ fontSize: '0.85rem' }}>{user?.phone}</span>
+              <span className="nav-phone" style={{ fontSize: '0.85rem' }}>
+                {user?.phone}
+              </span>
             </button>
             <button
               className="btn btn-danger"
