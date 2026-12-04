@@ -1,0 +1,8 @@
+# Extra packages for INFERENCE_MODE=local (run the models on this computer, no paid API).
+# onnxruntime keeps this small and works where large unsigned libraries are blocked.
+-r requirements.txt
+onnxruntime>=1.20
+tokenizers>=0.20
+numpy>=1.26
+huggingface_hub>=0.30
+num2words>=0.5.13

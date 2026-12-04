@@ -51,8 +51,6 @@ interface CropItem {
   yield?: string;
   seed_rate?: string;
   spacing?: string;
-  est_profit?: string;
-  profit?: string;
 }
 
 interface ProductRecommendation {
@@ -115,7 +113,6 @@ interface CropPlanRecommendation {
   fertilizer_schedule: string;
   irrigation_needs: string;
   expected_yield: string;
-  estimated_net_profit: string;
   rationale: string;
 }
 
@@ -309,24 +306,24 @@ export const LandVisualizer: React.FC<LandVisualizerProps> = () => {
           report.soil_analysis.soil_type +
           ' ಆಗಿದ್ದು, ' +
           report.selected_crop.name +
-          ' ಬೆಳೆಯು ಅತ್ಯುತ್ತಮ ಇಳುವರಿ ನೀಡಲಿದೆ.'
+          ' ಬೆಳೆಯನ್ನು ಪರಿಗಣಿಸಬಹುದು.'
         : language === 'hi'
           ? 'नमस्ते किसान भाई! आपके खेत की मिट्टी की जांच और फार्म ब्लूप्रिंट तैयार है। आपकी मिट्टी ' +
             report.soil_analysis.soil_type +
             ' है और ' +
             report.selected_crop.name +
-            ' की फसल सबसे अधिक मुनाफा देगी।'
+            ' की फसल पर विचार कर सकते हैं।'
           : language === 'te'
             ? 'నమస్కారం రైతు సోదరులారా! మీ నేల పరీక్ష మరియు ఫార్మ్ బ్లూప్రింట్ సిద్ధమైంది. మీ నేల ' +
               report.soil_analysis.soil_type +
               ' మరియు ' +
               report.selected_crop.name +
-              ' పంట అత్యధిక లాభాన్ని ఇస్తుంది.'
+              ' పంటను పరిశీలించవచ్చు.'
             : 'Hello Farmer! Your soil analysis and farm blueprint are ready. Your soil is classified as ' +
               report.soil_analysis.soil_type +
               ', and ' +
               report.selected_crop.name +
-              ' is predicted to deliver your maximum yield.';
+              ' is a crop you could consider.';
 
     const blueprintText = report.blueprint_steps.map((b) => b.step + ': ' + b.detail).join('. ');
     const fullSpeech = `${emotionalPrefix} ${blueprintText}`;
@@ -1344,9 +1341,6 @@ export const LandVisualizer: React.FC<LandVisualizerProps> = () => {
                     <div style={{ fontSize: '12px', color: '#15803d', fontWeight: 600, marginBottom: '4px' }}>
                       🌾 <strong>{language === 'kn' ? 'ನಿರೀಕ್ಷಿತ ಇಳುವರಿ:' : 'Expected Yield:'}</strong>{' '}
                       {rc.expected_yield}
-                    </div>
-                    <div style={{ fontSize: '13px', color: '#b45309', fontWeight: 800, marginBottom: '8px' }}>
-                      💰 {rc.estimated_net_profit}
                     </div>
                     <div
                       style={{

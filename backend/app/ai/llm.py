@@ -6,6 +6,7 @@ Order of preference (never answers without chunks):
 The returned language is detected from the answer text, so callers (and TTS) never mislabel it.
 """
 
+import re
 from dataclasses import dataclass
 
 from app.ai import hf_client
@@ -19,6 +20,9 @@ logger = get_logger(__name__)
 _SOURCE_LABEL = {"kn": "ಮೂಲ", "hi": "स्रोत", "te": "ఆధారం", "en": "Source"}
 _PAGE_LABEL = {"kn": "ಪುಟ", "hi": "पृष्ठ", "te": "పేజీ", "en": "Page"}
 _LOCAL_CHEMICAL_HINTS = ("ಸಿಂಪಡ", "ಗ್ರಾಂ", "ಮಿ.ಲೀ", "ಶಿಲೀಂಧ್ರನಾಶಕ", "ಕೀಟನಾಶಕ", "छिड़क", "ग्राम", "పిచికారీ")
+
+# A second passage is quoted only if both fit in a short answer.
+MAX_QUOTE_CHARS = 900
 
 # Machine-translation engines whose output is a real sentence translation (not word swaps).
 _REAL_MT_PREFIXES = ("facebook/nllb", "ai4bharat/indictrans")
@@ -89,15 +93,22 @@ class LLMService:
 
     @staticmethod
     def _extractive_answer(chunks: list[dict], language: str) -> str:
-        """Most relevant source sentences, verbatim, with book/page labels. Adds nothing new."""
-        sections = []
+        """The best passage quoted verbatim with its book/page label. Adds nothing new.
+
+        Whole paragraphs and numbered steps are kept (never just the first few sentences), so the
+        control measures and doses at the end of a passage are not cut off.
+        """
+        sections: list[str] = []
+        used = 0
         for chunk in chunks[:2]:
-            sentences = [
-                s.strip() for s in chunk.get("text", "").replace("\n", ". ").split(".") if len(s.strip()) > 15
-            ][:3]
-            if not sentences:
+            # Break only at line ends and before numbered steps ("2. ..."), never inside "2.5".
+            parts = [
+                p.strip() for p in re.split(r"\n+|\s+(?=\d{1,2}\.\s)", chunk.get("text", "")) if p.strip()
+            ]
+            body = "\n".join(parts)
+            if not body or (sections and used + len(body) > MAX_QUOTE_CHARS):
                 continue
-            bullets = "\n".join(f"- {s}." for s in sentences)
+            used += len(body)
             label = f"{pick(_SOURCE_LABEL, language)}: {chunk.get('book', '')}, {pick(_PAGE_LABEL, language)} {chunk.get('page', 1)}"
-            sections.append(f"{label}\n{bullets}")
+            sections.append(f"{label}\n{body}")
         return "\n\n".join(sections) if sections else pick(NOT_SURE, language)

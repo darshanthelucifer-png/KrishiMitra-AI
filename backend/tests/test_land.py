@@ -8,10 +8,7 @@ import io
 import pytest
 from PIL import Image, ImageDraw
 
-from app.schemas.land import (
-    FarmBlueprint,
-    SoilGridsData,
-)
+from app.schemas.land import FarmBlueprint, SoilGridsData
 from app.services.blueprint_generator import BlueprintGenerator
 from app.services.land_visualizer_service import LandVisualizerService
 from app.services.soilgrids_service import SoilGridsService
@@ -167,5 +164,17 @@ async def test_full_land_analysis_pipeline():
 
     # 8. Transparency & disclaimers
     assert len(res["assumptions"]) >= 3
-    assert len(res["sources_cited"]) >= 3
+    assert len(res["sources_cited"]) == 2  # only the services whose data is really fetched
     assert "ಗಮನಿಸಿ" in res["disclaimer"]
+
+
+def test_land_report_never_shows_unsourced_money_or_citations(client):
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 200), (150, 100, 60)).save(buf, "JPEG")
+    body = client.post(
+        "/api/v1/land/visualize",
+        files={"file": ("soil.jpg", buf.getvalue(), "image/jpeg")},
+        data={"latitude": "15.36", "longitude": "75.12", "language": "en"},
+    ).text
+    assert "₹" not in body and "profit" not in body.lower()
+    assert "University of Agricultural Sciences" not in body

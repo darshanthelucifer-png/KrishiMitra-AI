@@ -4,6 +4,7 @@ explicitly, so the store can never mix vectors from two different models."""
 from pathlib import Path
 from typing import Any
 
+from app.ai.local_store import LocalCollection
 from app.core.config import settings
 from app.core.logging import get_logger
 
@@ -25,6 +26,10 @@ def get_chroma_persist_dir() -> Path:
     if container_dir.exists():
         return container_dir
     return DEFAULT_CHROMA_PERSIST_DIR
+
+
+def get_local_index_path() -> Path:
+    return get_chroma_persist_dir().parent / "local_index" / f"{COLLECTION_NAME}.json"
 
 
 class ChromaRetriever:
@@ -49,10 +54,7 @@ class ChromaRetriever:
                 logger.info(
                     f"Connecting to ChromaDB HTTP server at " f"{settings.chroma_host}:{settings.chroma_port}"
                 )
-                cls._client = chromadb.HttpClient(
-                    host=settings.chroma_host,
-                    port=settings.chroma_port,
-                )
+                cls._client = chromadb.HttpClient(host=settings.chroma_host, port=settings.chroma_port)
             else:
                 persist_dir = get_chroma_persist_dir()
                 persist_dir.mkdir(parents=True, exist_ok=True)
@@ -64,16 +66,17 @@ class ChromaRetriever:
     def get_collection(cls) -> Any:
         """Gets or creates the agricultural books collection with embedding function."""
         if cls._collection is None:
-            client = cls.get_client()
-            collection = client.get_or_create_collection(
-                name=COLLECTION_NAME,
-                embedding_function=None,
-                metadata={
-                    "hnsw:space": "cosine",
-                    "embedding_model": settings.embedding_model,
-                    "embedding_dim": settings.embedding_dim,
-                },
-            )
+            metadata = {
+                "hnsw:space": "cosine",
+                "embedding_model": settings.embedding_model,
+                "embedding_dim": settings.embedding_dim,
+            }
+            if settings.is_local:
+                collection = LocalCollection(get_local_index_path(), metadata)
+            else:
+                collection = cls.get_client().get_or_create_collection(
+                    name=COLLECTION_NAME, embedding_function=None, metadata=metadata
+                )
             meta = collection.metadata or {}
             if meta.get("embedding_model") != settings.embedding_model or (
                 meta.get("embedding_dim") != settings.embedding_dim
@@ -88,6 +91,11 @@ class ChromaRetriever:
     @classmethod
     def reset_collection(cls) -> None:
         """Deletes and recreates the collection to wipe old or corrupted chunks."""
+        if settings.is_local:
+            get_local_index_path().unlink(missing_ok=True)
+            cls._collection = None
+            cls.get_collection()
+            return
         client = cls.get_client()
         try:
             client.delete_collection(name=COLLECTION_NAME)

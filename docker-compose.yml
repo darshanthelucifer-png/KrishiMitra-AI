@@ -70,7 +70,7 @@ services:
       VECTOR_PROVIDER: chromadb
       CHROMA_HOST: chromadb
       CHROMA_PORT: "8000"
-      JWT_SECRET: ${JWT_SECRET:-agrisaarthi-super-secure-jwt-secret-key-2026}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (32+ random characters) in .env}
       HF_TOKEN: ${HF_TOKEN:-}
       HF_MODEL: ${HF_MODEL:-meta-llama/Llama-3.1-8B-Instruct}
       CORS_ORIGINS: "http://localhost,http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173,capacitor://localhost"

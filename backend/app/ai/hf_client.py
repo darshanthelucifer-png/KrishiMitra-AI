@@ -29,8 +29,15 @@ async def post_model(
     content: bytes | None = None,
     content_type: str | None = None,
     timeout: float = 20.0,
+    language: str | None = None,
 ) -> httpx.Response | None:
-    """POST to a model on HF Inference. Retries once if the model is loading (503)."""
+    """POST to a model on HF Inference (or run it here when INFERENCE_MODE=local).
+    Retries once if the hosted model is loading (503). `language` is only used locally.
+    """
+    if settings.is_local:
+        from app.ai import local_models
+
+        return await local_models.run(model, json=json, content=content, language=language)
     if not hf_enabled():
         return None
     url = f"{settings.hf_inference_base_url.rstrip('/')}/{model}"
@@ -58,8 +65,9 @@ async def chat(
     temperature: float = 0.2,
     timeout: float = 30.0,
 ) -> str | None:
-    """OpenAI-compatible chat completion via the HF router. Returns the text or None."""
-    if not hf_enabled():
+    """OpenAI-compatible chat completion via the HF router. Returns the text or None.
+    Local mode has no chat model and never sends the farmer's text to a hosted one."""
+    if settings.is_local or not hf_enabled():
         return None
     payload = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
     try:
